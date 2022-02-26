@@ -13,6 +13,7 @@ import pytest
 
 from deluge.common import (
     VersionSplit,
+    anchorify_urls,
     archive_files,
     fdate,
     fpcnt,
@@ -22,6 +23,7 @@ from deluge.common import (
     ftime,
     get_magnet_info,
     get_path_size,
+    get_url_at,
     is_infohash,
     is_interface,
     is_interface_name,
@@ -82,6 +84,35 @@ class TestCommon:
     def test_is_url(self):
         assert is_url('http://deluge-torrent.org')
         assert not is_url('file://test.torrent')
+
+    def test_anchorify_urls(self):
+        span = '<span foreground="dodger blue" underline="single">{}</span>'
+        url = 'https://deluge-torrent.org/a'
+        assert anchorify_urls(f'see {url}', as_hyperlink=False) == (
+            f'see {span.format(url)}'
+        )
+        assert anchorify_urls(url) == f'<a href="{url}">{url}</a>'
+
+    def test_anchorify_urls_escape(self):
+        span = '<span foreground="dodger blue" underline="single">{}</span>'
+        assert anchorify_urls(
+            'see https://x.example/a?b=1&c=2', as_hyperlink=False, escape=True
+        ) == 'see ' + span.format('https://x.example/a?b=1&amp;c=2')
+        assert (
+            anchorify_urls('<html>403</html>', as_hyperlink=False, escape=True)
+            == '&lt;html&gt;403&lt;/html&gt;'
+        )
+
+    def test_get_url_at(self):
+        text = 'Error: see https://x.example/a?b=1&c=2 now'
+        start = text.index('https')
+        end = start + len('https://x.example/a?b=1&c=2')
+        assert get_url_at(text, start) == 'https://x.example/a?b=1&c=2'
+        assert get_url_at(text, end - 1) == 'https://x.example/a?b=1&c=2'
+        assert get_url_at(text, start - 1) is None
+        assert get_url_at(text, end) is None
+        assert get_url_at(text, len(text) + 5) is None
+        assert get_url_at('no links here', 3) is None
 
     def test_is_magnet(self):
         assert is_magnet('magnet:?xt=urn:btih:SU5225URMTUEQLDXQWRB2EQWN6KLTYKN')

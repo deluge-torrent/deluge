@@ -12,6 +12,7 @@ import base64
 import binascii
 import functools
 import glob
+import html
 import logging
 import numbers
 import os
@@ -719,14 +720,48 @@ def parse_human_size(size):
     raise InvalidSize(msg % (size, tokens))
 
 
-def anchorify_urls(text: str) -> str:
-    """
-    Wrap all occurrences of text URLs with HTML
-    """
-    url_pattern = r'((htt)|(ft)|(ud))ps?://\S+'
-    html_href_pattern = r'<a href="\g<0>">\g<0></a>'
+_URL_PATTERN = r'((htt)|(ft)|(ud))ps?://\S+'
 
-    return re.sub(url_pattern, html_href_pattern, text)
+
+def get_url_at(text: str, index: int) -> str | None:
+    """Find the URL in the text that covers the character at the index.
+
+    Args:
+        text: The text to search for URLs.
+        index: The character index in the text.
+
+    Returns:
+        The URL covering the index, or None if there is no URL there.
+    """
+    for match in re.finditer(_URL_PATTERN, text):
+        if match.start() <= index < match.end():
+            return match.group(0)
+    return None
+
+
+def anchorify_urls(text: str, as_hyperlink: bool = True, escape: bool = False) -> str:
+    """Wrap all occurrences of text URLs with HTML.
+
+    Args:
+        text: The text to search for URLs.
+        as_hyperlink: Wrap URLs in an ``<a href>`` tag, otherwise in a Pango
+            ``<span>`` markup.
+        escape: Escape ``&``, ``<`` and ``>`` in the text before wrapping the URLs,
+            use it for untrusted text that will be used as markup.
+
+    Returns:
+        The text with the URLs wrapped.
+    """
+    if escape:
+        text = html.escape(text, quote=False)
+
+    url_pattern = _URL_PATTERN
+    html_href_pattern = r'<a href="\g<0>">\g<0></a>'
+    markup_pattern = r'<span foreground="dodger blue" underline="single">\g<0></span>'
+
+    return re.sub(
+        url_pattern, html_href_pattern if as_hyperlink else markup_pattern, text
+    )
 
 
 def is_url(url):
