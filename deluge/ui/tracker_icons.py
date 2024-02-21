@@ -9,6 +9,7 @@
 import logging
 import os
 import tempfile
+from base64 import b64decode
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
@@ -21,6 +22,7 @@ from deluge.component import Component
 from deluge.configmanager import get_config_dir
 from deluge.decorators import proxy
 from deluge.httpdownloader import download_file
+from deluge.ui.client import client
 
 try:
     import chardet
@@ -261,7 +263,33 @@ class TrackerIcons(Component):
             url = self.host_to_url(host)
 
         log.debug(f'Downloading {host} {url} to {filename}')
-        return download_file(url, filename, force_filename=True)
+        return self._download_file(url, filename)
+
+    @staticmethod
+    def _download_file(url: str, filename: str) -> 'defer.Deferred[str]':
+        """Downloads a url, through the daemon if it supports it.
+
+        Downloading through the daemon avoids exposing the client IP address.
+
+        Args:
+            url: The url to download from.
+            filename: Location to save the downloaded content.
+
+        Returns:
+            The filename of the downloaded file.
+        """
+
+        def on_download(data):
+            with open(filename, 'wb') as _file:
+                _file.write(b64decode(data))
+            return filename
+
+        def download(daemon_download_supported):
+            if not daemon_download_supported:
+                return download_file(url, filename, force_filename=True)
+            return client.core.download_file(url).addCallback(on_download)
+
+        return client.daemon_download_supported(url).addCallback(download)
 
     def on_download_page_complete(self, page):
         """
@@ -358,10 +386,8 @@ class TrackerIcons(Component):
         if len(icons) == 0:
             raise NoIconsError('empty icons list')
         (url, mimetype) = icons.pop(0)
-        d = download_file(
-            url,
-            os.path.join(self.dir, host_to_icon_name(host, mimetype)),
-            force_filename=True,
+        d = self._download_file(
+            url, os.path.join(self.dir, host_to_icon_name(host, mimetype))
         )
         d.addCallback(self.check_icon_is_valid)
         if icons:

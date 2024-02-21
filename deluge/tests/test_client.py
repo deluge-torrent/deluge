@@ -191,6 +191,13 @@ class TestClient:
         assert not client.daemon_version_check_min('99.0.0')
         assert client.daemon_version_check_min('0.1.0')
 
+    async def test_daemon_download_supported(self):
+        assert await client.daemon_download_supported('http://example.com/a.torrent')
+        # The daemon cannot reach services local to the client.
+        assert not await client.daemon_download_supported(
+            'http://127.0.0.1:9117/dl/a.torrent'
+        )
+
     @pytest_twisted.inlineCallbacks
     def test_connect_again_closes_previous_connection(self):
         # The client fixture has already connected, so this is the second connect.
