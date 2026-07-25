@@ -107,7 +107,6 @@ async def daemon_factory():
                     listen_port=listen_port,
                     logfile=logfile,
                     timeout=5,
-                    timeout_msg='Timeout!',
                     custom_script=custom_script,
                     print_stdout=True,
                     print_stderr=True,
