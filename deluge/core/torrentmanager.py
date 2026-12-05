@@ -543,16 +543,13 @@ class TorrentManager(component.Component):
         # for this torrent being generated before a Torrent object is created.
         component.pause('AlertManager')
 
-        # finally, not just the except below: a paused AlertManager never calls
-        # pop_alerts() again, so any escape here stops every alert handler for good.
         try:
-            try:
-                handle = self.session.add_torrent(add_torrent_params)
-                if not handle.is_valid():
-                    raise InvalidTorrentError('Torrent handle is invalid!')
-            except (RuntimeError, InvalidTorrentError) as ex:
-                raise AddTorrentError('Unable to add torrent to session: %s' % ex)
-
+            handle = self.session.add_torrent(add_torrent_params)
+            if not handle.is_valid():
+                raise InvalidTorrentError('Torrent handle is invalid!')
+        except (RuntimeError, InvalidTorrentError) as ex:
+            raise AddTorrentError('Unable to add torrent to session: %s' % ex)
+        else:
             torrent = self._add_torrent_obj(
                 handle,
                 options,
@@ -651,9 +648,6 @@ class TorrentManager(component.Component):
         # Create a Torrent object and add to the dictionary.
         torrent = Torrent(handle, options, state, filename, magnet)
         self.torrents[torrent.torrent_id] = torrent
-
-        # Resume AlertManager if paused for adding torrent to libtorrent.
-        component.resume('AlertManager')
 
         # Store the original resume_data, in case of errors.
         if resume_data:
