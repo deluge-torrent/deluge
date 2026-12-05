@@ -1,11 +1,10 @@
 [build-system]
-requires = ["setuptools", "wheel"]
+requires = ["setuptools>=64", "setuptools-scm>=7.1", "wheel"]
 
 [project]
 name = "deluge"
 requires-python = ">=3.10"
-# The remaining metadata (version, description, entry points, ...) is still
-# provided by setup.py.
+# Provided by setup.py (version from setuptools_scm).
 dynamic = [
     "version",
     "description",
@@ -22,6 +21,7 @@ dynamic = [
 ]
 dependencies = [
     "twisted[tls]>=17.1",
+    "packaging",
     "rencode",
     "pyopenssl",
     "cryptography",
@@ -57,7 +57,6 @@ tests = [
     "pre-commit",
     "pylint",
     "cryptography",
-    "setuptools < 82",
 ]
 dev = [
     { include-group = "tests" },
@@ -126,6 +125,14 @@ extend-function-names = ["_n"]
 "deluge/**/gtkui.py" = ["E402"]
 "deluge/plugins/Stats/deluge_stats/graph.py" = ["E402"]
 "deluge/ui/gtk3/*.py" = ["E402"]
+
+[tool.setuptools]
+# Only ship the package_data from setup.py, not every tracked file.
+include-package-data = false
+
+[tool.setuptools_scm]
+version_scheme = "guess-next-dev"
+local_scheme = "node-and-date"
 
 [tool.pyright]
 reportMissingImports = "information"
