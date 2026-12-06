@@ -609,12 +609,20 @@ class TorrentManager(component.Component):
             if not handle.is_valid():
                 raise InvalidTorrentError('Torrent handle is invalid!')
         except (RuntimeError, InvalidTorrentError) as ex:
-            component.resume('AlertManager')
             raise AddTorrentError('Unable to add torrent to session: %s' % ex)
-
-        torrent = self._add_torrent_obj(
-            handle, options, state, filename, magnet, resume_data, filedump, save_state
-        )
+        else:
+            torrent = self._add_torrent_obj(
+                handle,
+                options,
+                state,
+                filename,
+                magnet,
+                resume_data,
+                filedump,
+                save_state,
+            )
+        finally:
+            component.resume('AlertManager')
         return torrent.torrent_id
 
     def add_async(
@@ -708,9 +716,6 @@ class TorrentManager(component.Component):
         # Create a Torrent object and add to the dictionary.
         torrent = Torrent(handle, options, state, filename, magnet)
         self.torrents[torrent.torrent_id] = torrent
-
-        # Resume AlertManager if paused for adding torrent to libtorrent.
-        component.resume('AlertManager')
 
         # Store the original resume_data, in case of errors.
         if resume_data:
@@ -806,8 +811,12 @@ class TorrentManager(component.Component):
         try:
             self.session.remove_torrent(torrent.handle, 1 if remove_data else 0)
         except RuntimeError as ex:
-            log.warning('Error removing torrent: %s', ex)
-            return False
+            # An invalid handle means libtorrent already dropped it; bailing out
+            # here would leave a Torrent no later remove could ever clear.
+            if torrent.handle.is_valid():
+                log.warning('Error removing torrent: %s', ex)
+                return False
+            log.warning('Removing torrent with an invalid handle: %s', ex)
 
         # Remove fastresume data if it is exists
         self.resume_data.pop(torrent_id, None)
@@ -818,10 +827,13 @@ class TorrentManager(component.Component):
         )
         torrent.delete_torrentfile(delete_copies)
 
-        # A torrent may have left the queue during completion, or never been
-        # enqueued. Never raise after removing it from libtorrent, leaving
-        # Deluge's own torrent dictionary and UI inconsistent.
-        self.queued_torrents.discard(torrent_id)
+        # Remove from set if it wasn't finished. The handle is already dead here,
+        # so an inconsistent set must not abort the removal.
+        if not torrent.is_finished:
+            try:
+                self.queued_torrents.remove(torrent_id)
+            except KeyError:
+                log.debug('%s is not in queued torrents set.', torrent_id)
 
         # Remove the torrent from deluge's session
         del self.torrents[torrent_id]
