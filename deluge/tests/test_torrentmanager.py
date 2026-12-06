@@ -305,6 +305,7 @@ class TestTorrentmanager(BaseTestCase):
         else:
             assert str(result.info_hash) == info_hash
         assert result.save_path == os.getcwd()
+
     @pytest_twisted.inlineCallbacks
     def test_remove_torrent_missing_from_queued_set(self):
         """An unfinished torrent absent from queued_torrents must still be removed.
