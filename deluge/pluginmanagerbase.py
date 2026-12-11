@@ -10,8 +10,10 @@
 """PluginManagerBase"""
 
 import email
+import importlib
 import importlib.abc
 import importlib.machinery
+import importlib.util
 import logging
 import sys
 import unicodedata
@@ -27,6 +29,7 @@ from twisted.python.failure import Failure
 import deluge.component as component
 import deluge.configmanager
 from deluge.common import VersionSplit
+from deluge.decorators import deprecated
 
 log = logging.getLogger(__name__)
 
@@ -127,6 +130,23 @@ def _parse_pkg_info(pkg_info: str) -> dict:
     return info
 
 
+def _install_pkg_resources_shim() -> None:
+    """Provide resource_filename for plugins that still import pkg_resources."""
+    if importlib.util.find_spec('pkg_resources'):
+        return
+
+    @deprecated
+    def resource_filename(name: str, resource: str) -> str:
+        module = importlib.import_module(name)
+        return str(Path(module.__file__).parent / resource)
+
+    shim = importlib.util.module_from_spec(
+        importlib.machinery.ModuleSpec('pkg_resources', None)
+    )
+    shim.resource_filename = resource_filename
+    sys.modules['pkg_resources'] = shim
+
+
 class _PluginDirFinder(importlib.abc.MetaPathFinder):
     """MetaPathFinder that loads top-level packages from a single directory.
 
@@ -220,6 +240,8 @@ class _PluginDist:
     def activate(self):
         if self.is_active:
             return
+
+        _install_pkg_resources_shim()
 
         is_plugin_egg = self.location.is_file()
 
