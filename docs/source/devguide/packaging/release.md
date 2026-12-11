@@ -3,7 +3,7 @@
 ## Pre-release
 
 - Update [translation] `po` files from [Launchpad] account.
-- Changelog is updated with relevant commits and release date is added.
+- Changelog is updated and release date is added (see the Changelog section below).
 - Docs [release notes] are updated.
 - Tag release in git and push upstream e.g.
 
@@ -47,6 +47,67 @@
 - Close Trac milestone and add new milestone version for future tickets.
 - Ensure all stable branch commits are also applied to development branch.
 
+## Changelog
+
+`CHANGELOG.md` lists notable changes for users, packagers and plugin authors.
+It follows [Keep a Changelog] but groups changes by component, not by type.
+
+### Drafting
+
+Go through every commit since the last release, and its pull request if it has
+one:
+
+    git log --no-merges --reverse --stat deluge-X.Y.Z..develop
+
+Read the diff when the subject could hide a user-visible change, such as a
+dependency, Python version or installer change.
+
+Include:
+
+- New features and options.
+- Bugs fixed that a user could hit.
+- Changed behavior or defaults.
+- Removals and changed requirements.
+- Anything that breaks plugins or API clients.
+
+Leave out tests, CI, linting, typing, internal refactors, developer docs, and
+fixes for bugs that only existed in unreleased code, as users never had them.
+Combine commits that make one change, and compare requirements with the last
+release, not with intermediate commits.
+
+### Layout
+
+Add entries under `## [Unreleased]` using only these headings, in this order,
+and omit any that are empty.
+
+1. `### Breaking changes`: anything that can break an existing setup.
+2. `### Security`
+3. `### Deprecated`
+4. `### Core`, `### GTK UI`, `### Web UI`, `### Console UI`, `### UI library`
+5. `### Plugins`: the plugin system and changes for plugin authors.
+6. `### <Name> plugin` for each bundled plugin, such as `### Scheduler plugin`.
+7. `### Packaging`: dependencies and installers.
+
+List each entry once. If it goes under one of the first three headings, name
+the component in the line and do not repeat it under the component.
+
+Write each entry as one short line saying what a user will notice, not how it
+was done. In component sections, start each entry with `Add`, `Change`, `Fix`
+or `Remove`, and group entries in that order. End with the issue or PR number
+as `(#123)` when there is one.
+
+### Security fixes
+
+List every security fix that is in the code under `### Security`. Say what was
+fixed and who was affected, not how to exploit it. Add the advisory or CVE ID
+when there is one.
+
+### Releasing
+
+Rename `## [Unreleased]` to `## X.Y.Z (YYYY-MM-DD)` and add a new empty
+`## [Unreleased]` above it.
+
+[keep a changelog]: https://keepachangelog.com/en/1.1.0/
 [readthedocs]: https://deluge.readthedocs.io
 [wikipedia]: http://en.wikipedia.org/wiki/Deluge_%28software%29
 [launchpad]: https://translations.launchpad.net/deluge
