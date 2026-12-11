@@ -143,6 +143,13 @@ def _overrides(stack, method, explicit_base_classes=None):
     return method
 
 
+class DelugeDeprecationWarning(DeprecationWarning):
+    """Warning about a deprecated Deluge feature.
+
+    Its own category so it can be filtered separately from library deprecations.
+    """
+
+
 def deprecated(func):
     """This is a decorator which can be used to mark function as deprecated.
 
@@ -152,13 +159,11 @@ def deprecated(func):
 
     @wraps(func)
     def depr_func(*args, **kwargs):
-        warnings.simplefilter('always', DeprecationWarning)  # Turn off filter
         warnings.warn(
             f'Call to deprecated function {func.__name__}.',
-            category=DeprecationWarning,
+            category=DelugeDeprecationWarning,
             stacklevel=2,
         )
-        warnings.simplefilter('default', DeprecationWarning)  # Reset filter
         return func(*args, **kwargs)
 
     return depr_func
