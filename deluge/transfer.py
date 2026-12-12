@@ -43,6 +43,7 @@ class DelugeTransferProtocol(Protocol):
         self._message_length = 0
         self._bytes_received = 0
         self._bytes_sent = 0
+        self.max_message_size = None
 
     def transfer_message(self, data):
         """
@@ -80,7 +81,7 @@ class DelugeTransferProtocol(Protocol):
             if self._message_length == 0:
                 self._handle_new_message()
             # We have a complete packet
-            if len(self._buffer) >= self._message_length:
+            if self._message_length and len(self._buffer) >= self._message_length:
                 self._handle_complete_message(self._buffer[: self._message_length])
                 # Remove message data from buffer
                 self._buffer = self._buffer[self._message_length :]
@@ -105,15 +106,24 @@ class DelugeTransferProtocol(Protocol):
                         version, PROTOCOL_VERSION
                     )
                 )
+            if (
+                self.max_message_size is not None
+                and self._message_length > self.max_message_size
+            ):
+                raise ValueError(
+                    'Received message larger than the maximum compressed size: {}'.format(
+                        self.max_message_size
+                    )
+                )
+            if self._message_length == 0:
+                raise ValueError('Received empty message')
             # Remove the header from the buffer
             self._buffer = self._buffer[MESSAGE_HEADER_SIZE:]
         except Exception as ex:
             log.warning('Error occurred when parsing message header: %s.', ex)
-            log.warning(
-                'This version of Deluge cannot communicate with the sender of this data.'
-            )
             self._message_length = 0
             self._buffer = b''
+            self.transport.loseConnection()
 
     def _handle_complete_message(self, data):
         """

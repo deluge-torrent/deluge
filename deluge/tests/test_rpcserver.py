@@ -6,6 +6,10 @@
 # See LICENSE for more details.
 #
 
+from types import SimpleNamespace
+
+import pytest
+
 import deluge.component as component
 import deluge.error
 from deluge.common import get_localhost_auth
@@ -20,6 +24,9 @@ setup_logger('none')
 
 class DelugeRPCProtocolTester(DelugeRPCProtocol):
     messages = []
+
+    def getPeer(self):  # NOQA: N802
+        return SimpleNamespace(host='localhost', port=0)
 
     def transfer_message(self, data):
         self.messages.append(data)
@@ -75,6 +82,27 @@ class TestRPCServer(BaseTestCase):
         assert msg[0] == rpcserver.RPC_RESPONSE, str(msg)
         assert msg[1] == self.request_id, str(msg)
         assert msg[2] == rpcserver.AUTH_LEVEL_ADMIN, str(msg)
+
+    @pytest.mark.parametrize('valid_password', [True, False])
+    def test_login_message_size(self, valid_password):
+        self.authmanager = AuthManager()
+        username, password = get_localhost_auth()
+        if not valid_password:
+            password += '-invalid'
+
+        assert self.protocol.max_message_size == 4 * 1024
+        self.protocol.dispatch(
+            self.request_id,
+            'daemon.login',
+            (username, password),
+            {'client_version': 'Test'},
+        )
+
+        msg = self.protocol.messages.pop()
+        assert msg[0] == (
+            rpcserver.RPC_RESPONSE if valid_password else rpcserver.RPC_ERROR
+        )
+        assert self.protocol.max_message_size == (None if valid_password else 4 * 1024)
 
     def test_client_login_error(self):
         # This test causes error log prints while running the test...
