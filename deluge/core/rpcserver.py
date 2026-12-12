@@ -123,6 +123,7 @@ def format_request(call):
 class DelugeRPCProtocol(DelugeTransferProtocol):
     def __init__(self):
         super().__init__()
+        self.max_message_size = 4 * 1024
         # namedtuple subclass with auth_level, username for the connected session.
         self.AuthLevel = namedtuple('SessionAuthlevel', 'auth_level, username')
 
@@ -278,6 +279,7 @@ class DelugeRPCProtocol(DelugeTransferProtocol):
                         self.AuthLevel(ret, args[0])
                     )
                     self.factory.session_protocols[self.transport.sessionno] = self
+                    self.max_message_size = None
             except Exception as ex:
                 send_error()
                 if not isinstance(ex, _ClientSideRecreateError):
