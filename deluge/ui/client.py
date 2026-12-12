@@ -9,7 +9,6 @@
 
 import logging
 import subprocess
-import sys
 
 from twisted.internet import defer, reactor, ssl
 from twisted.internet.protocol import ClientFactory
@@ -671,10 +670,8 @@ class Client:
             bool: True is successfully started the daemon, False otherwise.
 
         """
-        # subprocess.popen does not work with unicode args (with non-ascii characters) on windows
-        config = config.encode(sys.getfilesystemencoding())
         try:
-            subprocess.Popen(['deluged', '--port=%s' % port, b'--config=%s' % config])
+            subprocess.Popen(['deluged', f'--port={port}', f'--config={config}'])
         except OSError as ex:
             from errno import ENOENT
 
@@ -721,7 +718,7 @@ class Client:
     @deprecated
     def is_classicmode(self):
         """Deprecated: Use is_standalone"""
-        self.is_standalone()
+        return self.is_standalone()
 
     def connected(self):
         """

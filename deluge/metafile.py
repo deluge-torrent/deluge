@@ -37,7 +37,7 @@ for i in (0xFFFE, 0xFFFF):
 
 
 def gmtime():
-    return time.mktime(time.gmtime())
+    return time.time()
 
 
 def dummy(*v):

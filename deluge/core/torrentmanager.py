@@ -64,7 +64,7 @@ class PrefetchQueueItem(NamedTuple):
     result_queue: list[Deferred]
 
 
-class TorrentState:  # pylint: disable=old-style-class
+class TorrentState:
     """Create a torrent state.
 
     Note:
@@ -114,7 +114,7 @@ class TorrentState:  # pylint: disable=old-style-class
         return not self == other
 
 
-class TorrentManagerState:  # pylint: disable=old-style-class
+class TorrentManagerState:
     """TorrentManagerState holds a list of TorrentState objects.
 
     Note:

@@ -102,18 +102,14 @@ class DelugeTransferProtocol(Protocol):
             version, self._message_length = struct.unpack(MESSAGE_HEADER_FORMAT, header)
             if version != PROTOCOL_VERSION:
                 raise Exception(
-                    'Received invalid protocol version: {}. PROTOCOL_VERSION is {}.'.format(
-                        version, PROTOCOL_VERSION
-                    )
+                    f'Received invalid protocol version: {version}. PROTOCOL_VERSION is {PROTOCOL_VERSION}.'
                 )
             if (
                 self.max_message_size is not None
                 and self._message_length > self.max_message_size
             ):
                 raise ValueError(
-                    'Received message larger than the maximum compressed size: {}'.format(
-                        self.max_message_size
-                    )
+                    f'Received message larger than the maximum compressed size: {self.max_message_size}'
                 )
             if self._message_length == 0:
                 raise ValueError('Received empty message')
