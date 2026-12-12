@@ -1,4 +1,3 @@
-setuptools < 82
 libtorrent
 twisted[tls]>=17.1
 rencode
@@ -7,7 +6,6 @@ cryptography
 pyxdg
 pillow
 mako
-setuptools
 chardet
 setproctitle
 pywin32; sys_platform == 'win32'

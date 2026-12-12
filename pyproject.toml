@@ -27,7 +27,6 @@ dependencies = [
     "cryptography",
     "pyxdg",
     "mako",
-    "setuptools",
     "pywin32; sys_platform == 'win32'",
     "certifi; sys_platform == 'win32'",
     "zope.interface>=4.4.2,<8.0",
@@ -57,7 +56,7 @@ tests = [
     "pre-commit",
     "pylint",
     "cryptography",
-    "setuptools < 82",
+    "setuptools",
 ]
 dev = [
     { include-group = "tests" },

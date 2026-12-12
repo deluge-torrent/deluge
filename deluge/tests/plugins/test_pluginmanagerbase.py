@@ -8,6 +8,7 @@ import pytest
 
 from deluge.pluginmanagerbase import (
     PluginManagerBase,
+    _install_pkg_resources_shim,
     _load_plugin_metadata,
     _parse_pkg_info,
     _PluginDist,
@@ -255,3 +256,48 @@ def test_deactivate_evicts_entry_point_module(tmp_path):
 
     assert 'deluge_fakeplugin' not in sys.modules
     assert 'deluge_fakeplugin.core' not in sys.modules
+
+
+@pytest.fixture()
+def no_pkg_resources(monkeypatch):
+    """Make pkg_resources look uninstalled."""
+    monkeypatch.setitem(sys.modules, 'pkg_resources', None)
+
+
+@pytest.fixture()
+def shim_package(tmp_path, monkeypatch):
+    pkg = tmp_path / 'shimpkg'
+    pkg.mkdir()
+    (pkg / '__init__.py').write_text('')
+    (pkg / 'mod.py').write_text('')
+    (pkg / 'data.txt').write_text('data')
+    monkeypatch.setattr(sys, 'path', [str(tmp_path), *sys.path])
+    yield
+    for name in ('shimpkg', 'shimpkg.mod'):
+        sys.modules.pop(name, None)
+
+
+@pytest.mark.usefixtures('shim_package', 'no_pkg_resources')
+@pytest.mark.parametrize('name', ['shimpkg', 'shimpkg.mod'])
+def test_pkg_resources_shim_resource_filename(name):
+    """Plugins pass either __package__ or __name__ to resource_filename."""
+    _install_pkg_resources_shim()
+    from pkg_resources import resource_filename
+
+    with pytest.warns(DeprecationWarning):
+        path = resource_filename(name, 'data.txt')
+    assert Path(path).read_text() == 'data'
+
+
+@pytest.mark.usefixtures('no_pkg_resources')
+def test_activate_installs_pkg_resources_shim(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, 'meta_path', sys.meta_path.copy())
+    for name in ('PluginA', 'PluginB'):
+        _PluginDist(
+            name=name,
+            version='0.1',
+            location=tmp_path,
+            entry_points=EntryPoints(),
+            pkg_info='',
+        ).activate()
+    assert sys.modules['pkg_resources'] is not None
