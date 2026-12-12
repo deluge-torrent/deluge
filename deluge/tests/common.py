@@ -51,21 +51,6 @@ def todo_test(caller):
     pytest.skip(f'TODO: {filename}:{funcname}')
 
 
-def add_watchdog(deferred, timeout=0.05, message=None):
-    def callback(value):
-        if not watchdog.called and not watchdog.cancelled:
-            watchdog.cancel()
-        if not deferred.called:
-            if message:
-                print(message)
-            deferred.cancel()
-        return value
-
-    deferred.addBoth(callback)
-    watchdog = reactor.callLater(timeout, defer.Deferred.addTimeout, deferred)
-    return watchdog
-
-
 class ReactorOverride:
     """Class used to patch reactor while running unit tests
     to avoid starting and stopping the twisted reactor
@@ -120,7 +105,6 @@ class ProcessOutputHandler(protocol.ProcessProtocol):
         self.print_stderr = print_stderr
         self.quit_d = None
         self.killed = False
-        self.watchdogs = []
         self.options = kwargs
 
     def connectionMade(self):  # NOQA: N802
@@ -144,7 +128,6 @@ class ProcessOutputHandler(protocol.ProcessProtocol):
         if self.killed:
             return
         self.killed = True
-        self._kill_watchdogs()
         self.quit_d = Deferred()
         shutdown = self.shutdown_func()
         shutdown.addTimeout(5, reactor)
@@ -155,16 +138,15 @@ class ProcessOutputHandler(protocol.ProcessProtocol):
         result = yield self.quit_d
         return result
 
-    def _kill_watchdogs(self):
-        """Cancel all watchdogs"""
-        for w in self.watchdogs:
-            if not w.called and not w.cancelled:
-                w.cancel()
-
     def processEnded(self, reason):  # NOQA: N802
         self.transport.loseConnection()
         if self.quit_d is None:
             return
+        # Pending triggers can no longer fire. Cancelling also stops their timeouts.
+        for c in self.callbacks:
+            if not c['deferred'].called:
+                c['deferred'].addErrback(lambda f: f.trap(defer.CancelledError))
+                c['deferred'].cancel()
         if reason.value.exitCode == 0:
             self.quit_d.callback(True)
         else:
@@ -218,7 +200,6 @@ def start_core(
     listen_port=58900,
     logfile=None,
     timeout=10,
-    timeout_msg=None,
     custom_script='',
     print_stdout=True,
     print_stderr=True,
@@ -231,7 +212,6 @@ def start_core(
         listen_port (int, optional): The port the daemon listens for client connections.
         logfile (str, optional): Logfile name to write the output from the process.
         timeout (int): If none of the callbacks have been triggered before the timeout, the process is killed.
-        timeout_msg (str): The message to print when the timeout expires.
         custom_script (str): Extra python code to insert into the daemon process script.
         print_stderr (bool): If the output from the process' stderr should be printed to stdout.
         print_stdout (bool): If the output from the process' stdout should be printed to stdout.
@@ -273,7 +253,6 @@ except Exception:
     default_core_cb = {'deferred': Deferred(), 'types': 'stdout'}
     if timeout:
         default_core_cb['timeout'] = timeout
-        default_core_cb['timeout_msg'] = timeout_msg if timeout_msg else 'Timeout!'
 
     # Specify the triggers for daemon log output
     default_core_cb['triggers'] = [
@@ -374,10 +353,7 @@ def start_process(
     # Add timeouts to deferreds
     for c in callbacks:
         if 'timeout' in c:
-            w = add_watchdog(
-                c['deferred'], timeout=c['timeout'], message=c.get('timeout_msg', None)
-            )
-            process_protocol.watchdogs.append(w)
+            c['deferred'].addTimeout(c['timeout'], reactor)
 
     reactor.spawnProcess(
         process_protocol, sys.executable, args=[sys.executable], path=cwd
