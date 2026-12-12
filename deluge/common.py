@@ -1162,6 +1162,7 @@ class VersionSplit:
             (?P<prerelversion>\d+(?:\.\d+)*)
         )?
         (?P<postdev>(\.post(?P<post>\d+))?(\.dev(?P<dev>\d+))?)?
+        (?:\+[\w.]+)?                  # local version, ignored for comparison
         $""",
             re.VERBOSE,
         )
