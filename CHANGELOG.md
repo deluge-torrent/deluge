@@ -2,31 +2,70 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Intended Effort Versioning (EffVer)](https://jacobtomlinson.dev/effver/).
+It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), but groups changes by component rather than by type. Versions follow [Intended Effort Versioning (EffVer)](https://jacobtomlinson.dev/effver/).
 
 ## [Unreleased]
 
-### Removed
+### Breaking changes
 
-- Dropped support for Python 3.8 or older. (Requires Python >= 3.10)
+- Remove support for Python 3.9 and older (requires Python >= 3.10).
+- Remove 32-bit Windows installers.
+- Remove console `rm -c`, which clashed with `--config`. Use `rm -y`. (#299)
+
+### Security
+
+- Require login for Web UI file uploads. (#525)
+- Fix plain-text passwords from older auth file entries being written to the daemon log. (#522)
+
+### Deprecated
+
+- Console `rm --remove_data`. Use `rm --remove-data`.
+- Plugin authors should migrate from `pkg_resources` to `importlib.resources`. (#501)
 
 ### Core
 
-#### Added
-
-- SSL torrents support for secure peer-to-peer connections. See [libtorrent docs](https://libtorrent.org/manual-ref.html#ssl-torrents) for further implementation details.
-- Add option to announce to trackers in all tiers (uTorrent behavior). (#1395)
-
-#### Changed
-
-- Dev build versions now include the git hash: `2.2.1.dev65+g0522cc165`.
-- Passwords are now stored encrypted with scrypt. A fallback mechanism will still validate existing plaintext passwords in auth files. (#2442)
+- Add SSL torrents support for secure peer-to-peer connections (see [libtorrent docs](https://libtorrent.org/manual-ref.html#ssl-torrents)).
+- Add option to announce to trackers in all tiers, as uTorrent does. (#1395)
+- Change password storage to scrypt hashes. Plain text passwords still work. (#2442)
+- Change Deluge deprecation warnings to go to the log instead of stderr. (#4014)
+- Fix large torrents being lost on daemon restart. (#483)
+- Fix auth file accounts with a named level, such as `ADMIN`, being ignored.
+- Fix torrent updates stopping after a failed torrent add. (#521)
+- Fix removed torrents getting stuck until a daemon restart. (#516)
+- Fix daemon sometimes hanging on shutdown.
 
 ### GTK UI
 
-#### Fixed
+- Fix passwords being ignored in dialogs such as Tray Password and Connection Manager.
+- Fix preferences unsupported by an older daemon. They are now disabled.
 
-- Fix passwords being ignored in certain dialogs such as Tray Password and Connection Manager.
+### Web UI
+
+- Fix daemon connections leaking on reconnect, which could stall the daemon. (#534)
+
+### Console UI
+
+- Add `rm -y` as the short form of `--confirm`.
+- Fix `pause *` and `resume *` never returning. (#513)
+- Fix chained commands not finding a just-added torrent.
+
+### Plugins
+
+- Add `pkg_resources.resource_filename` fallback so older plugins work without setuptools. (#4014)
+- Change plugin loading to use `importlib` instead of `pkg_resources`. (#501)
+- Change plugin component names to lowercase. Matching ignores case. (#501)
+
+### Scheduler plugin
+
+- Fix Web UI error when saving preferences before opening the Scheduler tab.
+
+### Packaging
+
+- Add `cryptography` dependency. (#4008)
+- Change dev build versions to include the git hash, such as `2.2.1.dev65+g0522cc165`. (#4011)
+- Fix `deluge[all]` not installing `distro`, `pygeoip` and `windows-curses`. (#4007)
+- Remove `setuptools` runtime dependency. (#4014)
+- Remove `pyasn1` dependency. (#4007)
 
 ## 2.2.0 (2025-04-28)
 
