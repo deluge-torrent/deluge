@@ -12,6 +12,7 @@ All modules will require the [common](#common) section dependencies.
 ## Build
 
 - [setuptools]
+- [setuptools-scm] _>= 7.1_ - Version from git tags.
 - [intltool] - Optional: Desktop file translation for \*nix.
 - [closure-compiler] - Minify javascript (alternative is [rjsmin])
 
@@ -70,6 +71,7 @@ All modules will require the [common](#common) section dependencies.
 
 [python]: https://www.python.org/
 [setuptools]: https://setuptools.readthedocs.io/en/latest/
+[setuptools-scm]: https://setuptools-scm.readthedocs.io/
 [intltool]: https://freedesktop.org/wiki/Software/intltool/
 [closure-compiler]: https://developers.google.com/closure/compiler/
 [rjsmin]: https://pypi.org/project/rjsmin/
