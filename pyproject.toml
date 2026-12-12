@@ -29,7 +29,7 @@ dependencies = [
     "mako",
     "pywin32; sys_platform == 'win32'",
     "certifi; sys_platform == 'win32'",
-    "zope.interface>=4.4.2,<8.0",
+    "zope.interface>=4.4.2",
 ]
 
 [project.optional-dependencies]
