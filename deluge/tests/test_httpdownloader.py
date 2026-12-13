@@ -211,6 +211,11 @@ class TestDownloadFile:
         assert filename == fname('passwd')
         self.assert_contains(filename, 'This file should be called "/etc/passwd"')
 
+    async def test_download_with_rename_outside_dir(self):
+        url = self.get_url('rename?filename=..')
+        filename = await download_file(url, fname('original'))
+        assert filename == fname('original')
+
     async def test_download_with_attachment_no_filename(self):
         url = self.get_url('attachment')
         filename = await download_file(url, fname('original'))
