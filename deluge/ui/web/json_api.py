@@ -28,7 +28,7 @@ from deluge.common import (
 )
 from deluge.configmanager import get_config_dir
 from deluge.decorators import maybe_coroutine
-from deluge.error import NotAuthorizedError
+from deluge.error import InvalidPathError, NotAuthorizedError
 from deluge.i18n import get_languages
 from deluge.ui.client import client
 from deluge.ui.common import FileTree2, TorrentInfo
@@ -663,7 +663,10 @@ class WebApi(JSONComponent):
             return result
 
         tempdir = tempfile.mkdtemp(prefix='delugeweb-')
-        tmp_file = os.path.join(tempdir, url.split('/')[-1])
+        try:
+            tmp_file = str(safe_join(tempdir, url.split('/')[-1]))
+        except InvalidPathError:
+            tmp_file = os.path.join(tempdir, 'download.torrent')
         log.debug('filename: %s', tmp_file)
         headers = {}
         if cookie:

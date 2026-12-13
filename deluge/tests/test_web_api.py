@@ -14,6 +14,7 @@ import pytest_twisted
 from twisted.internet import defer, reactor
 from twisted.web.client import Agent, FileBodyProducer
 from twisted.web.http_headers import Headers
+from twisted.web.resource import Resource
 from twisted.web.static import File
 
 import deluge.component as component
@@ -179,6 +180,15 @@ class TestWebAPI(WebServerTestBase):
         url = 'http://localhost:%d/%s' % (self.deluge_web.port, filename)
         res = yield self.deluge_web.web_api.download_torrent_from_url(url)
         assert res.endswith(filename)
+
+    @pytest_twisted.inlineCallbacks
+    def test_download_torrent_from_url_without_filename(self):
+        url_dir = Resource()
+        url_dir.putChild(b'', File(common.get_test_data_file('test.torrent')))
+        self.deluge_web.top_level.putChild(b'dl', url_dir)
+        url = 'http://localhost:%d/dl/' % self.deluge_web.port
+        res = yield self.deluge_web.web_api.download_torrent_from_url(url)
+        assert res.endswith('download.torrent')
 
     @pytest.mark.parametrize(
         'call',
