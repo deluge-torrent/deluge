@@ -1,11 +1,10 @@
 [build-system]
-requires = ["setuptools", "wheel"]
+requires = ["setuptools>=64", "setuptools-scm>=7.1", "wheel"]
 
 [project]
 name = "deluge"
 requires-python = ">=3.10"
-# The remaining metadata (version, description, entry points, ...) is still
-# provided by setup.py.
+# Provided by setup.py (version from setuptools_scm).
 dynamic = [
     "version",
     "description",
@@ -27,10 +26,9 @@ dependencies = [
     "cryptography",
     "pyxdg",
     "mako",
-    "setuptools",
     "pywin32; sys_platform == 'win32'",
     "certifi; sys_platform == 'win32'",
-    "zope.interface>=4.4.2,<8.0",
+    "zope.interface>=4.4.2",
 ]
 
 [project.optional-dependencies]
@@ -53,11 +51,9 @@ tests = [
     "pytest-twisted",
     "pytest-cov",
     "pytest-rerunfailures",
-    "mock",
     "pre-commit",
-    "pylint",
     "cryptography",
-    "setuptools < 82",
+    "setuptools",
 ]
 dev = [
     { include-group = "tests" },
@@ -85,7 +81,7 @@ markers = [
 filterwarnings = [
     "ignore::DeprecationWarning:gi",
     "ignore::DeprecationWarning:twisted.internet.gireactor",
-    "ignore:twisted.web.resource.*:DeprecationWarning",
+    "ignore:twisted.web.resource.*:DeprecationWarning:twisted\\.web",
     "ignore:Using readBody.*:DeprecationWarning",
     "ignore:resume_data is deprecated.*:DeprecationWarning:deluge.core.alertmanager",
 ]
@@ -104,7 +100,7 @@ quote-style = "single"
 ignore = [
     "N818", # error-suffix-on-exception-name
     "E501", # Line-too-long, let formatter resolve it
-
+    "UP031", # printf-string-formatting (migrate incrementally)
 ]
 select = [
     "A", # flake8-builtins
@@ -114,7 +110,7 @@ select = [
     "W", # pycodestyle
     "INT", # flake8-gettext
     "I", # isort
-
+    "UP", # pyupgrade
 ]
 
 [tool.ruff.lint.flake8-gettext]
@@ -126,6 +122,14 @@ extend-function-names = ["_n"]
 "deluge/**/gtkui.py" = ["E402"]
 "deluge/plugins/Stats/deluge_stats/graph.py" = ["E402"]
 "deluge/ui/gtk3/*.py" = ["E402"]
+
+[tool.setuptools]
+# Only ship the package_data from setup.py, not every tracked file.
+include-package-data = false
+
+[tool.setuptools_scm]
+version_scheme = "guess-next-dev"
+local_scheme = "node-and-date"
 
 [tool.pyright]
 reportMissingImports = "information"

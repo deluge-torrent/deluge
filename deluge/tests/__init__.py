@@ -9,7 +9,7 @@ except ImportError:  # Does not exist on Windows
 else:
     try:
         resource.setrlimit(resource.RLIMIT_NOFILE, (65536, 65536))
-    except (ValueError, resource.error) as ex:
+    except (OSError, ValueError) as ex:
         error = 'Failed to raise file descriptor limit: %s' % ex
         # print(error)
 

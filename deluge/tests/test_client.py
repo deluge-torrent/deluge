@@ -188,7 +188,7 @@ class TestClient:
         )
 
         assert client.daemon_version_check_min(get_version())
-        assert not client.daemon_version_check_min(f'{get_version()}1')
+        assert not client.daemon_version_check_min('99.0.0')
         assert client.daemon_version_check_min('0.1.0')
 
     @pytest_twisted.inlineCallbacks

@@ -28,7 +28,7 @@ from importlib import resources
 from importlib.metadata import distribution
 from io import BytesIO
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal
 from urllib.parse import unquote_plus, urljoin
 from urllib.request import pathname2url
 
@@ -96,7 +96,7 @@ def get_version():
     return distribution('Deluge').version
 
 
-def get_default_config_dir(filename: Optional[str] = None) -> str:
+def get_default_config_dir(filename: str | None = None) -> str:
     """
     :param filename: if None, only the config path is returned, if provided,
                      a path including the filename will be returned
@@ -296,9 +296,7 @@ def get_pixmap(fname):
 def resource_filename(module: str, path: str) -> str:
     """Get filesystem path for a non-python resource.
 
-    Abstracts getting module resource files. Originally created to
-    workaround pkg_resources.resource_filename limitations with
-    multiple Deluge packages installed.
+    Abstracts getting module resource files.
     """
     path = Path(path)
 
@@ -1162,6 +1160,7 @@ class VersionSplit:
             (?P<prerelversion>\d+(?:\.\d+)*)
         )?
         (?P<postdev>(\.post(?P<post>\d+))?(\.dev(?P<dev>\d+))?)?
+        (?:\+[\w.]+)?                  # local version, ignored for comparison
         $""",
             re.VERBOSE,
         )
@@ -1236,7 +1235,7 @@ def create_auth_file(auth_file):
 
 
 def create_localclient_account(
-    append: bool = False, auth_file: Optional[str] = None
+    append: bool = False, auth_file: str | None = None
 ) -> tuple[Literal['localclient'], str]:
     import random
     from hashlib import sha1 as sha

@@ -12,7 +12,7 @@ from subprocess import call, check_output
 
 sdist_formats = 'xztar'
 
-version = check_output(['python', 'version.py']).strip().decode()
+version = check_output(['python', '-m', 'setuptools_scm']).strip().decode()
 
 # Create release archive
 release_dir = 'dist/release-%s' % version
@@ -45,10 +45,7 @@ else:
 
 # Calculate shasum and add to sha256sums.txt
 with open(tarxz_path, 'rb') as _file:
-    sha256sum = '{} {}'.format(
-        sha256(_file.read()).hexdigest(),
-        os.path.basename(tarxz_path),
-    )
+    sha256sum = f'{sha256(_file.read()).hexdigest()} {os.path.basename(tarxz_path)}'
 with open(os.path.join(release_dir, 'sha256sums.txt'), 'w') as _file:
     _file.write(sha256sum + '\n')
 
