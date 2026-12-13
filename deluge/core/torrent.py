@@ -23,10 +23,11 @@ from twisted.internet.defer import Deferred, DeferredList
 
 import deluge.component as component
 from deluge._libtorrent import lt
-from deluge.common import decode_bytes
+from deluge.common import decode_bytes, safe_join
 from deluge.configmanager import ConfigManager, get_config_dir
 from deluge.core.authmanager import AUTH_LEVEL_ADMIN
 from deluge.decorators import deprecated
+from deluge.error import InvalidPathError
 from deluge.event import (
     TorrentFolderRenamedEvent,
     TorrentStateChangedEvent,
@@ -1441,8 +1442,8 @@ class Torrent:
         if self.config['copy_torrent_file']:
             if not self.filename:
                 self.filename = self.get_name() + '.torrent'
-            filepath = os.path.join(self.config['torrentfiles_location'], self.filename)
-            write_file(filepath, filedump)
+            if copy_path := self._torrentfile_copy_path():
+                write_file(copy_path, filedump)
 
     def delete_torrentfile(self, delete_copies=False):
         """Deletes the .torrent file in the state directory in config"""
@@ -1450,9 +1451,8 @@ class Torrent:
             os.path.join(get_config_dir(), 'state', self.torrent_id + '.torrent')
         ]
         if delete_copies and self.filename:
-            torrent_files.append(
-                os.path.join(self.config['torrentfiles_location'], self.filename)
-            )
+            if copy_path := self._torrentfile_copy_path():
+                torrent_files.append(copy_path)
 
         for torrent_file in torrent_files:
             log.debug('Deleting torrent file: %s', torrent_file)
@@ -1460,6 +1460,16 @@ class Torrent:
                 os.remove(torrent_file)
             except OSError as ex:
                 log.warning('Unable to delete the torrent file: %s', ex)
+
+    def _torrentfile_copy_path(self):
+        """The path of the user's copy of the .torrent file, or None if its
+        name would put it outside the copy location."""
+        location = self.config['torrentfiles_location']
+        try:
+            return safe_join(location, self.filename)
+        except InvalidPathError:
+            log.warning('Ignoring torrent copy outside %s: %s', location, self.filename)
+            return None
 
     def force_reannounce(self):
         """Force a tracker reannounce"""

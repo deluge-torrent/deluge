@@ -192,6 +192,24 @@ class TestCore(BaseTestCase):
         await self.core.add_torrent_url(url, {})
         assert os.listdir(copies) == ['ubuntu-9.04-desktop-i386.iso.torrent']
 
+    async def test_torrent_copy_outside_location_is_ignored(self):
+        copies = Path(get_config_dir('copies'))
+        copies.mkdir()
+        self.core.config.config['copy_torrent_file'] = True
+        self.core.config.config['del_copy_torrent_file'] = True
+        self.core.config.config['torrentfiles_location'] = str(copies)
+        outside = Path(get_config_dir('outside.torrent'))
+        outside.write_bytes(b'keep')
+        filedump = b64encode(
+            Path(common.get_test_data_file('test.torrent')).read_bytes()
+        )
+
+        torrent_id = await self.core.add_torrent_file_async(
+            '../outside.torrent', filedump, {}
+        )
+        self.core.remove_torrent(torrent_id, False)
+        assert outside.read_bytes() == b'keep'
+
     def test_add_torrent_file_invalid_filedump(self):
         options = {}
         filename = common.get_test_data_file('test.torrent')
