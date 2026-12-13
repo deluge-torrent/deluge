@@ -35,6 +35,10 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix daemon sometimes hanging on shutdown.
 - Fix new torrents having a creation date off by the local timezone offset. (#4009)
 
+#### Fixed
+
+- Moving completed torrents to another drive or a network share no longer stalls the daemon. The data is copied in the background with progress, verified against the torrent's piece hashes, and only then removed from the original location. Moves run one at a time, including verification.
+
 ### GTK UI
 
 - Fix passwords being ignored in dialogs such as Tray Password and Connection Manager.
