@@ -293,8 +293,11 @@ class LookupResource(resource.Resource, component.Component):
         if path in self.__paths:
             filename = os.path.basename(request.path).decode()
             for directory in self.__paths[path]:
-                path = os.path.join(directory, filename)
-                if os.path.isfile(path):
+                try:
+                    path = safe_join(directory, filename)
+                except InvalidPathError:
+                    continue
+                if path.is_file():
                     log.debug('Serving path: %s', path)
                     mime_type = mimetypes.guess_type(path)
                     request.setHeader(b'content-type', mime_type[0].encode())
@@ -461,15 +464,11 @@ class ScriptResource(resource.Resource, component.Component):
                 if isinstance(filepath, tuple):
                     filepath = filepath[0]
 
-                path = filepath + lookup_path[len(pattern) :]
-                path = os.path.abspath(path)
-
-                if not os.path.commonpath([path, filepath]) == filepath:
-                    log.warning(
-                        'Script path %s traverses out of common dir %s',
-                        path,
-                        filepath,
-                    )
+                subpath = lookup_path[len(pattern) :].lstrip('/')
+                try:
+                    path = safe_join(filepath, subpath) if subpath else filepath
+                except InvalidPathError:
+                    log.warning('Script path %s is outside dir %s', subpath, filepath)
                     continue
 
                 if not os.path.isfile(path):

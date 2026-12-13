@@ -14,6 +14,7 @@ from twisted.web.static import File
 import deluge.component as component
 import deluge.ui.tracker_icons
 from deluge.conftest import BaseTestCase
+from deluge.error import InvalidPathError
 from deluge.ui.tracker_icons import TrackerIcon, TrackerIcons
 
 from . import common
@@ -37,6 +38,14 @@ class FaviconSite(Resource):
             b'<!doctype html><html><head>'
             b'<link rel="icon" href="/deluge.png" type="image/png">'
             b'</head><body></body></html>'
+        )
+
+
+@pytest.mark.usefixtures('component')
+async def test_host_outside_icon_dir():
+    with pytest.raises(InvalidPathError):
+        await TrackerIcons().download_icon(
+            [('http://localhost/x.png', 'image/png')], '../x'
         )
 
 

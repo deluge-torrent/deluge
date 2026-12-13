@@ -17,9 +17,11 @@ from twisted.python.failure import Failure
 from twisted.web import http
 from twisted.web.error import Error as WebError
 
+from deluge.common import safe_join
 from deluge.component import Component
 from deluge.configmanager import get_config_dir
 from deluge.decorators import proxy
+from deluge.error import InvalidPathError
 from deluge.httpdownloader import download_file
 
 try:
@@ -358,11 +360,12 @@ class TrackerIcons(Component):
         if len(icons) == 0:
             raise NoIconsError('empty icons list')
         (url, mimetype) = icons.pop(0)
-        d = download_file(
-            url,
-            os.path.join(self.dir, host_to_icon_name(host, mimetype)),
-            force_filename=True,
-        )
+        try:
+            filename = safe_join(self.dir, host_to_icon_name(host, mimetype))
+        except InvalidPathError as ex:
+            # Not raise: the caller's errback must still run for this host.
+            return defer.fail(ex)
+        d = download_file(url, str(filename), force_filename=True)
         d.addCallback(self.check_icon_is_valid)
         if icons:
             d.addErrback(self.on_download_icon_fail, host, icons)

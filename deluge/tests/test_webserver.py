@@ -16,7 +16,7 @@ from twisted.web.client import Agent, FileBodyProducer
 from twisted.web.http_headers import Headers
 from twisted.web.test.requesthelper import DummyRequest
 
-from deluge.ui.web.server import Flag
+from deluge.ui.web.server import Flag, LookupResource, ScriptResource
 
 from . import common
 from .common_web import WebServerMockBase, WebServerTestBase, upload_test_data_file
@@ -116,3 +116,42 @@ def test_flag_path(country, found):
     request.country = country
     Flag().render(request)
     assert (request.responseCode != 404) is found
+
+
+@pytest.mark.usefixtures('component')
+@pytest.mark.parametrize(
+    ('lookup_path', 'served'),
+    [
+        ('deluge-all/a.js', True),
+        ('ext.js', True),
+        ('deluge-all/', False),
+        ('deluge-all/../secret.js', False),
+        ('ext.js/../secret.js', False),
+    ],
+)
+def test_script_path(tmp_path, lookup_path, served):
+    js_dir = tmp_path / 'js'
+    js_dir.mkdir()
+    (js_dir / 'a.js').write_text('a')
+    (tmp_path / 'secret.js').write_text('secret')
+    (tmp_path / 'ext.js').write_text('ext')
+    scripts = ScriptResource()
+    scripts.add_script_folder('deluge-all', str(js_dir), 'dev')
+    scripts.add_script('ext.js', str(tmp_path / 'ext.js'), 'dev')
+
+    request = DummyRequest([])
+    request.lookup_path = lookup_path.encode()
+    scripts.render(request)
+
+    assert (request.responseCode != 404) is served
+
+
+@pytest.mark.usefixtures('component')
+@pytest.mark.parametrize(('filename', 'served'), [('a.css', True), ('b.css', False)])
+def test_lookup_path(tmp_path, filename, served):
+    (tmp_path / 'a.css').write_text('a')
+    request = DummyRequest([])
+    request.lookup_path = filename.encode()
+    request.path = b'/css/' + request.lookup_path
+    LookupResource('Css', str(tmp_path)).render(request)
+    assert (request.responseCode != 404) is served
