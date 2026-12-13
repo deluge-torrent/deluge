@@ -5,6 +5,8 @@
 - Update [translation] `po` files from [Launchpad] account.
 - Changelog is updated and release date is added (see the Changelog section below).
 - Docs [release notes] are updated.
+- Check the Ubuntu release in the [support policy] is still the oldest LTS in
+  standard support, and update it if not.
 - Tag release in git and push upstream e.g.
 
       git tag -a deluge-2.0.0 -m "Deluge 2.0.0 Release"
@@ -113,3 +115,4 @@ Rename `## [Unreleased]` to `## X.Y.Z (YYYY-MM-DD)` and add a new empty
 [launchpad]: https://translations.launchpad.net/deluge
 [translation]: ../../contributing/translations.md
 [release notes]: ../../releases/index.md
+[support policy]: ../../depends.md#support-policy

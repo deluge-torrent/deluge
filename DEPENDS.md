@@ -5,6 +5,23 @@ sections to distinguish the precise requirements for each module.
 
 All modules will require the [common](#common) section dependencies.
 
+## Support policy
+
+Deluge supports Linux distributions, so it should work with the Python and
+Twisted versions they ship. The minimums are the versions in the oldest Ubuntu
+LTS still in standard support, as it usually has older versions than other
+major distributions. Currently that is Ubuntu 22.04.
+
+When that release leaves standard support, raise the minimums only for a
+concrete benefit, such as a needed feature or removing compatibility code.
+Drop a Python version a year after it reaches end of life.
+
+Other dependencies' minimum versions are considered best effort.
+
+Avoid upper bounds on dependency versions. This can stop users getting later
+fixes for that dependency, and conflicts with using Deluge as a library. The
+only exception is a dependency version that is incompatible with Deluge.
+
 ## Prerequisite
 
 - [Python] _>= 3.10_
