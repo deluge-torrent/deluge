@@ -693,8 +693,9 @@ class WebApi(JSONComponent):
 
         :rtype: dictionary
         """
+        path = safe_join(tempfile.gettempdir(), filename.strip())
         try:
-            torrent_info = TorrentInfo(filename.strip(), 2)
+            torrent_info = TorrentInfo(path, 2)
             return torrent_info.as_dict('name', 'info_hash', 'files_tree')
         except Exception as ex:
             log.error(ex)
@@ -734,8 +735,9 @@ class WebApi(JSONComponent):
                 d = client.core.add_torrent_magnet(torrent['path'], torrent['options'])
                 deferreds.append(d)
             else:
-                filename = os.path.basename(torrent['path'])
-                with open(torrent['path'], 'rb') as _file:
+                path = safe_join(tempfile.gettempdir(), torrent['path'])
+                filename = path.name
+                with open(path, 'rb') as _file:
                     fdump = b64encode(_file.read())
                 log.info(
                     'Adding torrent from file `%s` with options `%r`',
@@ -904,6 +906,7 @@ class WebApi(JSONComponent):
         """Upload a plugin to config."""
         main_deferred = Deferred()
 
+        path = safe_join(tempfile.gettempdir(), path)
         shutil.copyfile(path, safe_join(get_config_dir('plugins'), filename))
         component.get('Web.PluginManager').scan_for_plugins()
 

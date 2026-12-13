@@ -19,8 +19,7 @@ from twisted.web.test.requesthelper import DummyRequest
 from deluge.ui.web.server import Flag
 
 from . import common
-from .common import get_test_data_file
-from .common_web import WebServerMockBase, WebServerTestBase
+from .common_web import WebServerMockBase, WebServerTestBase, upload_test_data_file
 
 common.disable_new_release_check()
 
@@ -34,7 +33,7 @@ class TestWebServer(WebServerTestBase, WebServerMockBase):
         # This torrent file contains an uncommon field 'filehash' which must be hex
         # encoded to allow dumping the torrent info to json. Otherwise it will fail with:
         # UnicodeDecodeError: 'utf8' codec can't decode byte 0xe5 in position 0: invalid continuation byte
-        filename = get_test_data_file('filehash_field.torrent')
+        filename = upload_test_data_file('filehash_field.torrent')
         input_file = (
             '{"params": ["%s"], "method": "web.get_torrent_info", "id": 22}'
             % filename.replace('\\', '\\\\')
