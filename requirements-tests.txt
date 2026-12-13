@@ -6,5 +6,4 @@ pytest-rerunfailures
 mock
 pre-commit
 pylint
-cryptography
 setuptools

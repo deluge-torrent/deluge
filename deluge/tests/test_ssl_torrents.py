@@ -7,7 +7,6 @@ import datetime
 import time
 
 from cryptography import x509
-from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
@@ -20,9 +19,8 @@ from deluge.ui.client import Client
 
 
 def generate_x509_cert(common_name, san_list=None):
-    private_key = rsa.generate_private_key(
-        public_exponent=65537, key_size=2048, backend=default_backend()
-    )
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = datetime.datetime.now(datetime.timezone.utc)
     builder = (
         x509.CertificateBuilder()
         .subject_name(
@@ -32,8 +30,8 @@ def generate_x509_cert(common_name, san_list=None):
                 ]
             )
         )
-        .not_valid_before(datetime.datetime.utcnow() - datetime.timedelta(days=1))
-        .not_valid_after(datetime.datetime.utcnow() + datetime.timedelta(days=90))
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=90))
         .serial_number(x509.random_serial_number())
         .public_key(private_key.public_key())
     )
@@ -67,7 +65,6 @@ def x509_ca():
     certificate = builder.sign(
         private_key=private_key,
         algorithm=hashes.SHA256(),
-        backend=default_backend(),
     )
     return certificate, private_key
 
@@ -78,9 +75,7 @@ def x509_peer_certificate_pem(torrent_name, ca_cert, ca_key):
         san_list=[torrent_name],
     )
     builder = builder.issuer_name(ca_cert.issuer)
-    certificate = builder.sign(
-        private_key=ca_key, algorithm=hashes.SHA256(), backend=default_backend()
-    )
+    certificate = builder.sign(private_key=ca_key, algorithm=hashes.SHA256())
 
     certificate_pem = certificate.public_bytes(
         encoding=serialization.Encoding.PEM

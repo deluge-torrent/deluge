@@ -8,9 +8,11 @@ python create_plugin.py --name MyPlugin2 --basepath . --author-name "Your Name" 
 """
 
 import os
+import stat
+import subprocess
 import sys
 from argparse import ArgumentParser
-from datetime import datetime
+from datetime import datetime, timezone
 
 import deluge.common
 
@@ -86,11 +88,11 @@ def create_plugin():
             'python_path': python_path,
             'url': options.url,
             'configdir': options.configdir,
-            'current_year': datetime.utcnow().year,
+            'current_year': datetime.now(timezone.utc).year,
         }
 
         filename = os.path.join(path, filename)
-        with open(filename, 'w') as _file:
+        with open(filename, 'w', encoding='utf-8') as _file:
             if filename.endswith('.py') and include_gpl:
                 _file.write(GPL % plugin_args)
             _file.write(template % plugin_args)
@@ -118,13 +120,14 @@ def create_plugin():
     else:
         write_file(plugin_base, 'create_dev_link.sh', CREATE_DEV_LINK_NIX)
         dev_link_path = os.path.join(plugin_base, 'create_dev_link.sh')
-        os.system('chmod +x %s' % dev_link_path)  # lazy..
-    os.system(dev_link_path)
+        os.chmod(
+            dev_link_path,
+            os.stat(dev_link_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH,
+        )
+    subprocess.run([dev_link_path], check=True)
 
 
-CORE = """from __future__ import unicode_literals
-
-import logging
+CORE = """import logging
 
 import deluge.configmanager
 from deluge.core.rpcserver import export
@@ -168,21 +171,21 @@ class CorePlugin(PluginInitBase):
     def __init__(self, plugin_name):
         from .core import Core as PluginClass
         self._plugin_cls = PluginClass
-        super(CorePlugin, self).__init__(plugin_name)
+        super().__init__(plugin_name)
 
 
 class Gtk3UIPlugin(PluginInitBase):
     def __init__(self, plugin_name):
         from .gtk3ui import Gtk3UI as PluginClass
         self._plugin_cls = PluginClass
-        super(Gtk3UIPlugin, self).__init__(plugin_name)
+        super().__init__(plugin_name)
 
 
 class WebUIPlugin(PluginInitBase):
     def __init__(self, plugin_name):
         from .webui import WebUI as PluginClass
         self._plugin_cls = PluginClass
-        super(WebUIPlugin, self).__init__(plugin_name)
+        super().__init__(plugin_name)
 """
 
 
@@ -229,9 +232,7 @@ def get_resource(filename: str) -> str:
     return str(files(__package__) / 'data' / filename)
 """
 
-GTK3UI = """from __future__ import unicode_literals
-
-import logging
+GTK3UI = """import logging
 
 from gi.repository import Gtk
 
@@ -307,9 +308,7 @@ GLADE = """<?xml version="1.0" encoding="UTF-8"?>
 </interface>
 """
 
-WEBUI = """from __future__ import unicode_literals
-
-import logging
+WEBUI = """import logging
 
 from deluge.plugins.pluginbase import WebPluginBase
 
@@ -361,8 +360,7 @@ DEFAULT_JS = """/**
 new %(name)sPlugin();
 """
 
-GPL = """# -*- coding: utf-8 -*-
-# Copyright (C) %(current_year)d %(author_name)s <%(author_email)s>
+GPL = """# Copyright (C) %(current_year)d %(author_name)s <%(author_email)s>
 #
 # Basic plugin template created by the Deluge Team.
 #
