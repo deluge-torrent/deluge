@@ -689,6 +689,9 @@ class Core(component.Component):
         Set the SSL certificates used to connect to SSL peers of the given torrent.
         """
         log.debug('adding ssl certificate to %s', torrent_id)
+        # The id names the cert files, so check it before writing them.
+        if torrent_id not in self.torrentmanager.torrents:
+            raise InvalidTorrentError('torrent_id is not in session')
         if save_to_disk:
             (
                 crt_file,

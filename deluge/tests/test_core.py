@@ -210,6 +210,13 @@ class TestCore(BaseTestCase):
         self.core.remove_torrent(torrent_id, False)
         assert outside.read_bytes() == b'keep'
 
+    def test_set_ssl_torrent_cert_unknown_torrent(self):
+        certs_dir = Path(get_config_dir('ssl_torrents_certs'))
+        self.core.config.config['ssl_torrents_certs'] = str(certs_dir)
+        with pytest.raises(InvalidTorrentError):
+            self.core.set_ssl_torrent_cert('../x', 'crt', 'key', 'dh')
+        assert not (certs_dir.parent / 'x.crt.pem').exists()
+
     def test_add_torrent_file_invalid_filedump(self):
         options = {}
         filename = common.get_test_data_file('test.torrent')
