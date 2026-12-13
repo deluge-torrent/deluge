@@ -944,6 +944,31 @@ def free_space(path):
         return disk_data.f_bavail * block_size
 
 
+def safe_join(base: str | os.PathLike, *pathsegments: str | os.PathLike) -> Path:
+    """Join path segments onto a directory, refusing any result outside it.
+
+    Like ``Path(base).joinpath(*pathsegments)``, but for segments from outside
+    Deluge, such as an uploaded filename: '..', an absolute path or another
+    drive cannot reach outside base. The check is on the path alone and never
+    touches the filesystem, so symlinks inside base are trusted.
+
+    Args:
+        base: The directory the result must stay inside.
+        *pathsegments: The segments to join onto base.
+
+    Returns:
+        The absolute, normalised path.
+
+    Raises:
+        InvalidPathError: If the path is base itself or outside it.
+    """
+    base = Path(os.path.abspath(base))
+    path = Path(os.path.normpath(base.joinpath(*pathsegments)))
+    if path == base or not path.is_relative_to(base):
+        raise InvalidPathError(f'{path} is not inside {base}')
+    return path
+
+
 def is_interface(interface):
     """Check if interface is a valid IP or network adapter.
 

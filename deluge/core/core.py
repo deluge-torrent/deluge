@@ -1141,6 +1141,7 @@ class Core(component.Component):
         the client side. ``plugin_data`` is a ``xmlrpc.Binary`` object of the file data,
         i.e. ``plugin_file.read()``"""
 
+        plugin_path = deluge.common.safe_join(get_config_dir('plugins'), filename)
         try:
             filedump = b64decode(filedump)
         except TypeError as ex:
@@ -1148,7 +1149,7 @@ class Core(component.Component):
             log.exception(ex)
             return
 
-        with open(os.path.join(get_config_dir(), 'plugins', filename), 'wb') as _file:
+        with open(plugin_path, 'wb') as _file:
             _file.write(filedump)
         component.get('CorePluginManager').scan_for_plugins()
 

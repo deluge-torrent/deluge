@@ -7,6 +7,7 @@ import base64
 import os
 from base64 import b64encode
 from hashlib import sha1 as sha
+from pathlib import Path
 
 import pytest
 import pytest_twisted
@@ -21,10 +22,11 @@ import deluge.common
 import deluge.component as component
 import deluge.core.torrent
 from deluge._libtorrent import lt
+from deluge.configmanager import get_config_dir
 from deluge.conftest import BaseTestCase
 from deluge.core.core import Core
 from deluge.core.rpcserver import RPCServer
-from deluge.error import AddTorrentError, InvalidTorrentError
+from deluge.error import AddTorrentError, InvalidPathError, InvalidTorrentError
 
 from . import common
 
@@ -153,6 +155,15 @@ class TestCore(BaseTestCase):
         errors = yield self.core.add_torrent_files(files_to_add)
         assert len(errors) == 1
         assert str(errors[0]).startswith('Torrent already in session')
+
+    def test_upload_plugin(self):
+        self.core.upload_plugin('plugin.egg', b64encode(b'egg'))
+        assert Path(get_config_dir('plugins'), 'plugin.egg').read_bytes() == b'egg'
+
+    def test_upload_plugin_outside_plugins_dir(self):
+        with pytest.raises(InvalidPathError):
+            self.core.upload_plugin('../plugin.egg', b64encode(b'egg'))
+        assert not Path(get_config_dir('plugin.egg')).exists()
 
     @pytest_twisted.inlineCallbacks
     def test_add_torrent_file(self):

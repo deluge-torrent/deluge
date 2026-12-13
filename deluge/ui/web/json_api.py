@@ -20,7 +20,12 @@ from twisted.internet.defer import Deferred, DeferredList
 from twisted.web import http, resource, server
 
 from deluge import component, httpdownloader
-from deluge.common import AUTH_LEVEL_DEFAULT, get_magnet_info, is_magnet
+from deluge.common import (
+    AUTH_LEVEL_DEFAULT,
+    get_magnet_info,
+    is_magnet,
+    safe_join,
+)
 from deluge.configmanager import get_config_dir
 from deluge.decorators import maybe_coroutine
 from deluge.error import NotAuthorizedError
@@ -899,7 +904,7 @@ class WebApi(JSONComponent):
         """Upload a plugin to config."""
         main_deferred = Deferred()
 
-        shutil.copyfile(path, os.path.join(get_config_dir(), 'plugins', filename))
+        shutil.copyfile(path, safe_join(get_config_dir('plugins'), filename))
         component.get('Web.PluginManager').scan_for_plugins()
 
         if client.is_localhost():
