@@ -538,7 +538,8 @@ class Core(component.Component):
         else:
             with open(filename, 'rb') as _file:
                 data = _file.read()
-            return self.add_torrent_file(filename, b64encode(data), options)
+            # No filename, so a copy is named after the torrent, not the temp file.
+            return self.add_torrent_file('', b64encode(data), options)
         finally:
             try:
                 os.close(tmp_fd)

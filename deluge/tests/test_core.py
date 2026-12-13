@@ -180,6 +180,18 @@ class TestCore(BaseTestCase):
             info_hash = sha(bencode(bdecode(_file.read())[b'info'])).hexdigest()
         assert torrent_id == info_hash
 
+    async def test_add_torrent_url_copies_torrent_file(self):
+        copies = Path(get_config_dir('copies'))
+        copies.mkdir()
+        self.core.config.config['copy_torrent_file'] = True
+        self.core.config.config['torrentfiles_location'] = str(copies)
+        url = (
+            'http://localhost:%d/ubuntu-9.04-desktop-i386.iso.torrent'
+            % self.listen_port
+        )
+        await self.core.add_torrent_url(url, {})
+        assert os.listdir(copies) == ['ubuntu-9.04-desktop-i386.iso.torrent']
+
     def test_add_torrent_file_invalid_filedump(self):
         options = {}
         filename = common.get_test_data_file('test.torrent')
