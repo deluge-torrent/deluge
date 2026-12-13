@@ -5,7 +5,7 @@
 #
 import base64
 import os
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from hashlib import sha1 as sha
 
 import pytest
@@ -513,3 +513,84 @@ class TestCore(BaseTestCase):
             assert f.read() == filecontent
 
         lt.torrent_info(filecontent)
+
+    @pytest.fixture
+    def _download_file_content(self):
+        with open(
+            common.get_test_data_file('ubuntu-9.04-desktop-i386.iso.torrent'), 'rb'
+        ) as _file:
+            data = _file.read()
+        return data
+
+    @pytest_twisted.inlineCallbacks
+    def test_download_file(self, mock_mkstemp, _download_file_content):
+        url = (
+            f'http://localhost:{self.listen_port}/ubuntu-9.04-desktop-i386.iso.torrent'
+        )
+
+        file_content = yield self.core.download_file(url)
+        assert b64decode(file_content) == _download_file_content
+        assert not os.path.isfile(mock_mkstemp[1])
+
+    async def test_download_file_with_cookie(self, _download_file_content):
+        url = f'http://localhost:{self.listen_port}/cookie'
+        headers = {'Cookie': 'password=deluge'}
+
+        with pytest.raises(Exception):
+            await self.core.download_file(url)
+
+        file_content = await self.core.download_file(url, headers=headers)
+        assert b64decode(file_content) == _download_file_content
+
+    async def test_download_file_with_redirect(self, _download_file_content):
+        url = f'http://localhost:{self.listen_port}/redirect'
+
+        with pytest.raises(Exception):
+            await self.core.download_file(url, handle_redirects=False)
+
+        file_content = await self.core.download_file(url)
+        assert b64decode(file_content) == _download_file_content
+
+    async def test_download_file_with_callback(self, _download_file_content):
+        url = (
+            f'http://localhost:{self.listen_port}/ubuntu-9.04-desktop-i386.iso.torrent'
+        )
+        received = []
+
+        def on_retrieve_data(data, current_length, total_length):
+            received.append(data)
+
+        file_content = await self.core.download_file(url, callback=on_retrieve_data)
+        assert b64decode(file_content) == _download_file_content
+        assert b''.join(received) == _download_file_content
+
+    async def test_download_file_with_callback_id(self, _download_file_content):
+        url = (
+            f'http://localhost:{self.listen_port}/ubuntu-9.04-desktop-i386.iso.torrent'
+        )
+        events = []
+
+        def on_callback_event(callback_id, args, kwargs):
+            events.append((callback_id, args))
+
+        self.core.eventmanager.register_event_handler(
+            'CallbackHandlingEvent', on_callback_event
+        )
+        file_content = await self.core.download_file(url, 'callback-id')
+        assert b64decode(file_content) == _download_file_content
+        callback_id, (data, current_length, total_length) = events[-1]
+        assert callback_id == 'callback-id'
+        assert b64decode(data) == _download_file_content[-len(b64decode(data)) :]
+        assert current_length == len(_download_file_content)
+
+    async def test_add_torrent_url_copy_torrent_file(self, tmp_path):
+        copy_dir = tmp_path / 'torrentfiles'
+        copy_dir.mkdir()
+        self.core.config['copy_torrent_file'] = True
+        self.core.config['torrentfiles_location'] = str(copy_dir)
+        url = (
+            f'http://localhost:{self.listen_port}/ubuntu-9.04-desktop-i386.iso.torrent'
+        )
+
+        await self.core.add_torrent_url(url, {})
+        assert os.listdir(copy_dir) == ['ubuntu-9.04-desktop-i386.iso.torrent']

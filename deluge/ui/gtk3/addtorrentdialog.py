@@ -8,6 +8,7 @@
 
 import logging
 import os
+import tempfile
 from base64 import b64decode, b64encode
 from xml.sax.saxutils import escape as xml_escape
 from xml.sax.saxutils import unescape as xml_unescape
@@ -788,11 +789,6 @@ class AddTorrentDialog(component.Component):
         dialog.vbox.pack_start(pb, True, True, 0)
         dialog.show_all()
 
-        # Create a tmp file path
-        import tempfile
-
-        tmp_fd, tmp_file = tempfile.mkstemp(prefix='deluge_url.', suffix='.torrent')
-
         def on_part(data, current_length, total_length):
             if total_length:
                 percent = current_length / total_length
@@ -805,12 +801,12 @@ class AddTorrentDialog(component.Component):
                 pb.pulse()
                 pb.set_text('%s' % fsize(current_length))
 
-        def on_download_success(result):
-            self.add_from_files([result])
-            dialog.destroy()
+        # Unique per download since several urls can be downloading at once.
+        callback_id = f'{on_part.__qualname__}.{id(on_part)}'
 
         def on_download_fail(result):
             log.debug('Download failed: %s', result)
+            client.deregister_callback_handler(callback_id)
             dialog.destroy()
             ErrorDialog(
                 _('Download Failed'),
@@ -820,9 +816,34 @@ class AddTorrentDialog(component.Component):
             ).run()
             return result
 
-        d = download_file(url, tmp_file, on_part)
-        os.close(tmp_fd)
-        d.addCallbacks(on_download_success, on_download_fail)
+        def on_daemon_download_success(result):
+            client.deregister_callback_handler(callback_id)
+            dialog.destroy()
+            tmp_fd, tmp_file = tempfile.mkstemp(prefix='deluge_url.', suffix='.torrent')
+            with os.fdopen(tmp_fd, 'wb') as _file:
+                _file.write(b64decode(result))
+            self.add_from_files([tmp_file])
+
+        def on_download_success(result):
+            self.add_from_files([result])
+            dialog.destroy()
+
+        def download(daemon_download_supported):
+            if daemon_download_supported:
+                client.register_callback_handler(callback_id, on_part)
+                d = client.core.download_file(url, callback_id)
+                d.addCallbacks(on_daemon_download_success, on_download_fail)
+            else:
+                tmp_fd, tmp_file = tempfile.mkstemp(
+                    prefix='deluge_url.', suffix='.torrent'
+                )
+                d = download_file(url, tmp_file, on_part)
+                os.close(tmp_fd)
+                d.addCallbacks(on_download_success, on_download_fail)
+
+        d = client.daemon_download_supported(url)
+        d.addCallback(download)
+        d.addErrback(on_download_fail)
 
     def on_button_hash_clicked(self, widget):
         log.debug('on_button_hash_clicked')
