@@ -20,9 +20,9 @@ from twisted.web import http, resource, server, static
 from twisted.web.resource import EncodingResourceWrapper
 
 from deluge import common, component, configmanager
-from deluge.common import AUTH_LEVEL_DEFAULT, is_ipv6
+from deluge.common import AUTH_LEVEL_DEFAULT, is_ipv6, safe_join
 from deluge.crypto_utils import check_ssl_keys, get_context_factory
-from deluge.error import NotAuthorizedError
+from deluge.error import InvalidPathError, NotAuthorizedError
 from deluge.i18n import set_language, setup_translation
 from deluge.ui.tracker_icons import TrackerIcons
 from deluge.ui.web.auth import Auth
@@ -236,11 +236,14 @@ class Flag(resource.Resource):
 
     def render(self, request):
         country = request.country.decode().lower()
-        # Ensure filename only, to prevent path traversal.
-        flag = os.path.basename(f'{country}.png')
-        path = ('ui', 'data', 'pixmaps', 'flags', flag)
-        filename = common.resource_filename('deluge', os.path.join(*path))
-        if os.path.exists(filename):
+        flags_dir = common.resource_filename(
+            'deluge', os.path.join('ui', 'data', 'pixmaps', 'flags')
+        )
+        try:
+            filename = safe_join(flags_dir, f'{country}.png')
+        except InvalidPathError:
+            filename = None
+        if filename and filename.is_file():
             request.setHeader(
                 b'cache-control', b'public, must-revalidate, max-age=86400'
             )

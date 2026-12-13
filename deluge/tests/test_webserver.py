@@ -14,6 +14,9 @@ import twisted.web.client
 from twisted.internet import reactor
 from twisted.web.client import Agent, FileBodyProducer
 from twisted.web.http_headers import Headers
+from twisted.web.test.requesthelper import DummyRequest
+
+from deluge.ui.web.server import Flag
 
 from . import common
 from .common import get_test_data_file
@@ -106,3 +109,11 @@ class TestWebServer(WebServerTestBase, WebServerMockBase):
         url = f'{url}/{base}'
         response = await agent.request(b'GET', url.encode(), headers)
         assert response.code == 404
+
+
+@pytest.mark.parametrize(('country', 'found'), [(b'GB', True), (b'../alert16', False)])
+def test_flag_path(country, found):
+    request = DummyRequest([])
+    request.country = country
+    Flag().render(request)
+    assert (request.responseCode != 404) is found
