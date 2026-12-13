@@ -37,7 +37,6 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Add the `webtorrent_stun_server` core preference for configuring STUN on compatible libtorrent builds.
 - Support libtorrent 2.1 while retaining compatibility with libtorrent 1.2 and 2.0, including torrent metadata and session-state persistence.
 - Reject `force_proxy` when unsupported by the selected libtorrent build rather than silently disabling the requested proxy isolation.
-- Fix daemon TLS certificate generation with newer pyOpenSSL versions that no longer provide `OpenSSL.crypto.X509Req`.
 
 ### GTK UI
 
