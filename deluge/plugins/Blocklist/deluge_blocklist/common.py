@@ -163,8 +163,4 @@ class IP:
         return self.long == other.long
 
     def __repr__(self):
-        return '<{} long={} address="{}">'.format(
-            self.__class__.__name__,
-            self.long,
-            self.address,
-        )
+        return f'<{self.__class__.__name__} long={self.long} address="{self.address}">'

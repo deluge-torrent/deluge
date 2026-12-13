@@ -10,6 +10,7 @@ from base64 import b64encode
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
+from unittest.mock import AsyncMock
 
 import pytest
 from twisted.internet import defer, reactor
@@ -34,11 +35,6 @@ from deluge.core.torrentmanager import (
     TorrentState,
     _torrent_info_from_bytes,
 )
-
-try:
-    from unittest.mock import AsyncMock
-except ImportError:
-    from mock import AsyncMock
 
 
 class TestTorrent(BaseTestCase):

@@ -220,7 +220,7 @@ class BaseMode(CursesStdIO, component.Component):
         # We wrap this function to catch exceptions and shutdown the mainloop
         try:
             self.read_input()
-        except Exception as ex:  # pylint: disable=broad-except
+        except Exception as ex:
             log.exception(ex)
 
     def read_input(self):

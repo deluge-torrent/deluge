@@ -271,7 +271,7 @@ class Torrent:
         self.handle = handle
 
         self.magnet = magnet
-        self._status: Optional['lt.torrent_status'] = None
+        self._status: lt.torrent_status | None = None
         self._status_last_update: float = 0.0
 
         self.torrent_info = self.handle.torrent_file()

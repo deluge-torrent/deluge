@@ -599,7 +599,7 @@ class Core(component.Component):
                 except AddTorrentError as ex:
                     log.warning('Error when adding torrent: %s', ex)
                     errors.append(ex)
-            defer.returnValue(errors)
+            return errors
 
         return task.deferLater(reactor, 0, add_torrents)
 
