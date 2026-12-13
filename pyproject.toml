@@ -1,7 +1,6 @@
 [build-system]
 requires = ["setuptools>=77", "setuptools-scm>=7.1"]
 build-backend = "setuptools.build_meta"
-backend-path = ["."]
 
 [project]
 name = "deluge"

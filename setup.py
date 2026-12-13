@@ -18,7 +18,8 @@ from shutil import rmtree, which
 from setuptools import Command, find_packages, setup
 from setuptools.command.build import build as _build
 
-import msgfmt
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import msgfmt  # noqa: E402
 
 try:
     from sphinx.setup_command import BuildDoc
