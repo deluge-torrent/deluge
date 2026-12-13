@@ -10,7 +10,7 @@
 import logging
 import os
 import shutil
-from typing import Literal, Union
+from typing import Literal
 
 import deluge.component as component
 import deluge.configmanager as configmanager
@@ -50,7 +50,7 @@ class Account:
         self.password: str = password
         self.authlevel: int = authlevel
 
-    def data(self) -> dict[str, Union[str, int]]:
+    def data(self) -> dict[str, str | int]:
         return {
             'username': self.username,
             'password': self.password,
@@ -59,10 +59,7 @@ class Account:
         }
 
     def __repr__(self) -> str:
-        return '<Account username="{username}" authlevel={authlevel}>'.format(
-            username=self.username,
-            authlevel=self.authlevel,
-        )
+        return f'<Account username="{self.username}" authlevel={self.authlevel}>'
 
 
 class AuthManager(component.Component):

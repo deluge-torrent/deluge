@@ -51,9 +51,7 @@ tests = [
     "pytest-twisted",
     "pytest-cov",
     "pytest-rerunfailures",
-    "mock",
     "pre-commit",
-    "pylint",
     "cryptography",
     "setuptools",
 ]
@@ -83,7 +81,7 @@ markers = [
 filterwarnings = [
     "ignore::DeprecationWarning:gi",
     "ignore::DeprecationWarning:twisted.internet.gireactor",
-    "ignore:twisted.web.resource.*:DeprecationWarning",
+    "ignore:twisted.web.resource.*:DeprecationWarning:twisted\\.web",
     "ignore:Using readBody.*:DeprecationWarning",
     "ignore:resume_data is deprecated.*:DeprecationWarning:deluge.core.alertmanager",
 ]
@@ -102,7 +100,7 @@ quote-style = "single"
 ignore = [
     "N818", # error-suffix-on-exception-name
     "E501", # Line-too-long, let formatter resolve it
-
+    "UP031", # printf-string-formatting (migrate incrementally)
 ]
 select = [
     "A", # flake8-builtins
@@ -112,7 +110,7 @@ select = [
     "W", # pycodestyle
     "INT", # flake8-gettext
     "I", # isort
-
+    "UP", # pyupgrade
 ]
 
 [tool.ruff.lint.flake8-gettext]

@@ -16,7 +16,6 @@ from deluge.i18n import setup_translation
 
 # Allow running other tests without GTKUI dependencies available
 try:
-    # pylint: disable=ungrouped-imports
     from gi.repository.GObject import TYPE_UINT64
 
     from deluge.ui.gtk3.gtkui import DEFAULT_PREFS
