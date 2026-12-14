@@ -18,7 +18,6 @@ import os
 import socket
 import time
 from datetime import datetime
-from typing import Optional
 from urllib.parse import urlparse
 
 from twisted.internet.defer import Deferred, DeferredList
