@@ -1009,7 +1009,9 @@ class Torrent:
         except ValueError:
             return -1
 
-    def get_status(self, keys, diff=False, update=False, all_keys=False):
+    def get_status(
+        self, keys, diff=False, update=False, all_keys=False, session_id=None
+    ):
         """Returns the status of the torrent based on the keys provided
 
         Args:
@@ -1020,6 +1022,8 @@ class Torrent:
                 if False, the cached values will be returned
             all_keys (bool): If True return all keys while ignoring the keys param
                 if False, return only the requested keys
+            session_id (int, optional): The RPC session ID to diff against.
+                Defaults to the current RPCServer session ID.
 
         Returns:
             dict: a dictionary of the status keys and their values
@@ -1036,7 +1040,8 @@ class Torrent:
             status_dict[key] = self.status_funcs[key]()
 
         if diff:
-            session_id = self.rpcserver.get_session_id()
+            if session_id is None:
+                session_id = self.rpcserver.get_session_id()
             if session_id in self.prev_status:
                 # We have a previous status dict, so lets make a diff
                 status_diff = {}
@@ -1047,7 +1052,7 @@ class Torrent:
                     else:
                         status_diff[key] = value
 
-                self.prev_status[session_id] = status_dict
+                self.prev_status[session_id].update(status_dict)
                 return status_diff
 
             self.prev_status[session_id] = status_dict

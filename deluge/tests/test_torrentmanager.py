@@ -6,6 +6,7 @@
 
 import os
 import shutil
+import time
 import warnings
 from base64 import b64encode
 from unittest import mock
@@ -225,3 +226,46 @@ class TestTorrentmanager(BaseTestCase):
                 self.tm.add(filedump=filedump, filename=filename)
 
         assert alertmanager._component_state == 'Started'
+
+    async def test_torrents_status_update_multi_client_session_isolation(self):
+        """Deferred torrents_status_update must diff against the caller's session_id."""
+        filename = common.get_test_data_file('test.torrent')
+        with open(filename, 'rb') as _file:
+            filedump = _file.read()
+        torrent_id = self.tm.add(filedump=filedump, filename=filename)
+        torrent = self.tm.torrents[torrent_id]
+
+        rpcserver = component.get('RPCServer')
+        # Ensure we exercise the callLater(0) deferred path first
+        self.tm.last_state_update_alert_ts = time.time()
+
+        # Client 1 calls torrents_status_update(diff=True)
+        rpcserver.factory.session_id = 1
+        d1 = self.tm.torrents_status_update([torrent_id], ['name'], diff=True)
+
+        # Before d1's callback runs, Client 2 makes an RPC call
+        rpcserver.factory.session_id = 2
+        status1, _ = await d1
+
+        assert 'name' in status1[torrent_id]
+        assert 1 in torrent.prev_status
+        assert 2 not in torrent.prev_status
+
+        # Now exercise the post_torrent_updates / on_alert_state_update queued path
+        self.tm.last_state_update_alert_ts = 0
+        with mock.patch.object(self.tm.session, 'post_torrent_updates'):
+            rpcserver.factory.session_id = 1
+            d2 = self.tm.torrents_status_update([torrent_id], ['name'], diff=True)
+
+            # Client 2 becomes active before state_update_alert fires
+            rpcserver.factory.session_id = 2
+            alert = mock.MagicMock()
+            alert.status = []
+            self.tm.on_alert_state_update(alert)
+
+            status2, _ = await d2
+
+        # Client 1 already received 'name' and it hasn't changed, so diff is empty,
+        # and Client 2's prev_status remains untouched.
+        assert status2[torrent_id] == {}
+        assert 2 not in torrent.prev_status

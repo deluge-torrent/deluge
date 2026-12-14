@@ -387,3 +387,21 @@ class TestTorrent(BaseTestCase):
             # Advance time and verify cache expires and updates
             mock_time.return_value += 10
             assert torrent.status == 2
+
+    def test_get_status_diff_merges_prev_status(self):
+        """Interleaved diff requests for different keys must not clobber prev_status."""
+        atp = self.get_torrent_atp('test_torrent.file.torrent')
+        handle = self.session.add_torrent(atp)
+        torrent = Torrent(handle, {})
+
+        # First diff request for ['name'] records 'name' in prev_status
+        first = torrent.get_status(['name'], diff=True)
+        assert 'name' in first
+
+        # Second diff request for ['state'] should merge into prev_status, not replace it
+        second = torrent.get_status(['state'], diff=True)
+        assert 'state' in second
+
+        # Third diff request for ['name'] with no change must return an empty diff
+        third = torrent.get_status(['name'], diff=True)
+        assert third == {}

@@ -1711,7 +1711,7 @@ class TorrentManager(component.Component):
 
     def handle_torrents_status_callback(self, status_request):
         """Build the status dictionary with torrent values"""
-        d, torrent_ids, keys, diff = status_request
+        d, torrent_ids, keys, diff, session_id = status_request
         status_dict = {}.fromkeys(torrent_ids)
         torrent_keys, plugin_keys = self.separate_keys(keys, torrent_ids)
 
@@ -1723,7 +1723,7 @@ class TorrentManager(component.Component):
                 del status_dict[torrent_id]
             else:
                 status_dict[torrent_id] = self.torrents[torrent_id].get_status(
-                    torrent_keys, diff, all_keys=not keys
+                    torrent_keys, diff, all_keys=not keys, session_id=session_id
                 )
         self.status_dict = status_dict
         d.callback((status_dict, plugin_keys))
@@ -1746,14 +1746,19 @@ class TorrentManager(component.Component):
 
         """
         d = Deferred()
+        session_id = component.get('RPCServer').get_session_id()
         now = time.time()
         # If last update was recent, use cached data instead of request updates from libtorrent
         if (now - self.last_state_update_alert_ts) < 1.5:
             reactor.callLater(
-                0, self.handle_torrents_status_callback, (d, torrent_ids, keys, diff)
+                0,
+                self.handle_torrents_status_callback,
+                (d, torrent_ids, keys, diff, session_id),
             )
         else:
             # Ask libtorrent for status update
-            self.torrents_status_requests.insert(0, (d, torrent_ids, keys, diff))
+            self.torrents_status_requests.insert(
+                0, (d, torrent_ids, keys, diff, session_id)
+            )
             self.session.post_torrent_updates()
         return d
