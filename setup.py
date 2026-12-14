@@ -99,11 +99,7 @@ class BuildWebUI(Command):
             except NameError:
                 js_file = source_dir + '.js'
                 if os.path.isfile(js_file):
-                    print(
-                        'Unable to minify but found existing minified: {}'.format(
-                            js_file
-                        )
-                    )
+                    print(f'Unable to minify but found existing minified: {js_file}')
                 else:
                     # Unable to minify and no existing minified file found so exiting.
                     print('Import error: %s' % import_error)
@@ -194,9 +190,9 @@ class BuildTranslations(Command):
                 subprocess.run(cmd, env=env, check=True)
 
         print('Compiling po files from %s...' % po_dir)
+        upto_date = False
         for path, names, filenames in os.walk(po_dir):
             for f in filenames:
-                upto_date = False
                 if f.endswith('.po'):
                     lang = f[: len(f) - 3]
                     src = os.path.join(path, f)
