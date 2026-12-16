@@ -94,9 +94,7 @@ jobs:
 
       - name: Install Deluge
         working-directory: deluge_src
-        run: |
-          python -m pip install .
-          python setup.py install_scripts
+        run: python -m pip install .
 
       - name: Freeze Deluge
         working-directory: packaging/win
