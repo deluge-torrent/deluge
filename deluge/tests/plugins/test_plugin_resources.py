@@ -2,7 +2,7 @@
 from importlib import resources
 from pathlib import Path
 
-from deluge.pluginmanagerbase import _extract_egg
+from deluge.pluginmanagerbase import _extract_archive, _extract_egg
 
 
 def test_extract_egg_creates_real_files(fake_egg, tmp_path):
@@ -34,6 +34,16 @@ def test_extract_egg_skips_egg_info(fake_egg, tmp_path):
     _extract_egg(egg_path, dest)
 
     assert not (dest / 'EGG-INFO').exists()
+
+
+def test_extract_whl_skips_dist_info(fake_whl, tmp_path):
+    """Test that *.dist-info metadata is excluded from wheel extraction."""
+    _, whl_path = fake_whl
+    dest = tmp_path / 'extracted'
+    _extract_archive(whl_path, dest)
+
+    assert (dest / 'fake_plugin' / 'data' / 'script.js').exists()
+    assert not list(dest.glob('*.dist-info'))
 
 
 def test_plugin_dir_finder_resources_are_real_paths(installed_fake_plugin):

@@ -1197,8 +1197,9 @@ class Preferences(component.Component):
         chooser.set_property('skip-taskbar-hint', True)
 
         file_filter = Gtk.FileFilter()
-        file_filter.set_name(_('Plugin Eggs'))
-        file_filter.add_pattern('*.' + 'egg')
+        file_filter.set_name(_('Plugin Packages (*.whl, *.egg)'))
+        file_filter.add_pattern('*.whl')
+        file_filter.add_pattern('*.egg')
         chooser.add_filter(file_filter)
 
         # Run the dialog

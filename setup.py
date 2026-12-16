@@ -240,7 +240,7 @@ class CleanTranslations(Command):
 
 
 class BuildPlugins(Command):
-    description = 'Build plugins into .eggs'
+    description = 'Build plugins into .whl packages'
 
     user_options = [
         ('install-dir=', None, 'develop install folder'),
@@ -256,11 +256,23 @@ class BuildPlugins(Command):
         pass
 
     def run(self):
-        # Build the plugin eggs
+        # Build the plugin wheels
         plugin_path = 'deluge/plugins/*'
 
-        for path in glob.glob(plugin_path):
-            if os.path.exists(os.path.join(path, 'setup.py')):
+        for path in sorted(glob.glob(plugin_path)):
+            if os.path.exists(os.path.join(path, 'pyproject.toml')):
+                if self.develop:
+                    code = (
+                        'import setuptools.build_meta; '
+                        "setuptools.build_meta.prepare_metadata_for_build_wheel('.')"
+                    )
+                else:
+                    code = (
+                        'import setuptools.build_meta; '
+                        "setuptools.build_meta.build_wheel('..')"
+                    )
+                subprocess.run([sys.executable, '-c', code], cwd=path, check=True)
+            elif os.path.exists(os.path.join(path, 'setup.py')):
                 if self.develop and self.install_dir:
                     cmd = [
                         sys.executable,
@@ -300,30 +312,25 @@ class CleanPlugins(Command):
                     cmd.append('-a')
                 print(f'Calling {cmd!r} in {path}')
                 subprocess.run(cmd, cwd=path, check=True)
+            elif os.path.exists(os.path.join(path, 'pyproject.toml')):
+                build_dir = os.path.join(path, 'build')
+                if os.path.isdir(build_dir):
+                    print(f'Deleting {build_dir}')
+                    rmtree(build_dir)
 
-            # Delete the .eggs
-            if path[-4:] == '.egg':
-                print('Deleting egg file "%s"' % path)
+            # Delete built wheels, legacy eggs, and egg-links
+            if path.endswith(('.whl', '.egg', '.egg-link')):
+                print(f'Deleting plugin artifact "{path}"')
                 os.remove(path)
 
-            # Delete the .egg-link
-            if path[-9:] == '.egg-link':
-                print('Deleting egg link "%s"' % path)
-                os.remove(path)
-
-        egg_info_dir_path = 'deluge/plugins/*/*.egg-info'
-
-        for path in glob.glob(egg_info_dir_path):
-            # Delete the .egg-info's directories
-            if path[-9:] == '.egg-info':
-                print('Deleting %s' % path)
-                for fpath in os.listdir(path):
-                    os.remove(os.path.join(path, fpath))
-                os.removedirs(path)
+        for pattern in ('deluge/plugins/*/*.dist-info', 'deluge/plugins/*/*.egg-info'):
+            for path in glob.glob(pattern):
+                print(f'Deleting {path}')
+                rmtree(path)
 
 
 class EggInfoPlugins(Command):
-    description = 'Create .egg-info directories for plugins'
+    description = 'Create .dist-info (or .egg-info) directories for plugins'
 
     user_options = []
 
@@ -334,11 +341,16 @@ class EggInfoPlugins(Command):
         pass
 
     def run(self):
-        # Build the plugin eggs
         plugin_path = 'deluge/plugins/*'
 
-        for path in glob.glob(plugin_path):
-            if os.path.exists(os.path.join(path, 'setup.py')):
+        for path in sorted(glob.glob(plugin_path)):
+            if os.path.exists(os.path.join(path, 'pyproject.toml')):
+                code = (
+                    'import setuptools.build_meta; '
+                    "setuptools.build_meta.prepare_metadata_for_build_wheel('.')"
+                )
+                subprocess.run([sys.executable, '-c', code], cwd=path, check=True)
+            elif os.path.exists(os.path.join(path, 'setup.py')):
                 subprocess.run(
                     [sys.executable, 'setup.py', 'egg_info'], cwd=path, check=True
                 )
@@ -480,7 +492,7 @@ _package_data['deluge'] = [
     'ui/data/pixmaps/*.ico',
     'ui/data/pixmaps/*.gif',
     'ui/data/pixmaps/flags/*.png',
-    'plugins/*.egg',
+    'plugins/*.whl',
     'i18n/*/LC_MESSAGES/*.mo',
 ]
 _package_data['deluge.ui.web'] = [

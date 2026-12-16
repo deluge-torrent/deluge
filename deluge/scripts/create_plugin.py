@@ -103,7 +103,7 @@ def create_plugin():
     os.mkdir(data_dir)
 
     print('creating files..')
-    write_file(plugin_base, 'setup.py', SETUP)
+    write_file(plugin_base, 'pyproject.toml', PYPROJECT, include_gpl=False)
     write_file(src, '__init__.py', INIT)
     write_file(src, 'gtk3ui.py', GTK3UI)
     write_file(src, 'webui.py', WEBUI)
@@ -189,40 +189,35 @@ class WebUIPlugin(PluginInitBase):
 """
 
 
-SETUP = """from setuptools import find_packages, setup
+PYPROJECT = """[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
 
-__plugin_name__ = '%(name)s'
-__author__ = '%(author_name)s'
-__author_email__ = '%(author_email)s'
-__version__ = '0.1'
-__url__ = '%(url)s'
-__license__ = 'GPLv3'
-__description__ = ''
-__long_description__ = \"\"\"\"\"\"
-__pkg_data__ = {'deluge_'+__plugin_name__.lower(): ['data/*']}
+[project]
+name = "%(name)s"
+version = "0.1"
+description = ""
+license = "GPL-3.0-or-later"
+authors = [{ name = "%(author_name)s", email = "%(author_email)s" }]
 
-setup(
-    name=__plugin_name__,
-    version=__version__,
-    description=__description__,
-    author=__author__,
-    author_email=__author_email__,
-    url=__url__,
-    license=__license__,
-    long_description=__long_description__,
+[project.urls]
+Homepage = "%(url)s"
 
-    packages=find_packages(),
-    package_data=__pkg_data__,
+[project.entry-points."deluge.plugin.core"]
+%(name)s = "deluge_%(safe_name)s:CorePlugin"
 
-    entry_points=\"\"\"
-    [deluge.plugin.core]
-    %%s = deluge_%%s:CorePlugin
-    [deluge.plugin.gtk3ui]
-    %%s = deluge_%%s:Gtk3UIPlugin
-    [deluge.plugin.web]
-    %%s = deluge_%%s:WebUIPlugin
-    \"\"\" %% ((__plugin_name__, __plugin_name__.lower()) * 3)
-)
+[project.entry-points."deluge.plugin.gtk3ui"]
+%(name)s = "deluge_%(safe_name)s:Gtk3UIPlugin"
+
+[project.entry-points."deluge.plugin.web"]
+%(name)s = "deluge_%(safe_name)s:WebUIPlugin"
+
+[tool.setuptools.packages.find]
+include = ["deluge_%(safe_name)s", "deluge_%(safe_name)s.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+deluge_%(safe_name)s = ["data/*"]
 """
 
 COMMON = """from importlib.resources import files
@@ -375,12 +370,8 @@ CONFIG_DIR=$( test -z $1 && echo "%(configdir)s" || echo "$1")
 [ -d "$CONFIG_DIR/plugins" ] || echo "Config dir \"$CONFIG_DIR\" is either not a directory \
 or is not a proper deluge config directory. Exiting"
 [ -d "$CONFIG_DIR/plugins" ] || exit 1
-cd $BASEDIR
-test -d $BASEDIR/temp || mkdir $BASEDIR/temp
-export PYTHONPATH=$BASEDIR/temp
-%(python_path)s setup.py build develop --install-dir $BASEDIR/temp
-cp $BASEDIR/temp/*.egg-link $CONFIG_DIR/plugins
-rm -fr $BASEDIR/temp
+cd "$BASEDIR"
+%(python_path)s -c "import setuptools.build_meta; setuptools.build_meta.build_wheel('$CONFIG_DIR/plugins')"
 """
 
 CREATE_DEV_LINK_WIN = """@echo off
@@ -396,14 +387,8 @@ if not exist %%CONFIG_DIR%%\\plugins (
 or is not a proper deluge config directory. Exiting
     exit /b 1
 )
-cd %%BASEDIR%%
-if not exist %%BASEDIR%%\\temp (
-    md %%BASEDIR%%\\temp
-)
-set PYTHONPATH=%%BASEDIR%%/temp
-%(python_path)s setup.py build develop --install-dir %%BASEDIR%%\\temp
-copy "%%BASEDIR%%\\temp\\*.egg-link" "%%CONFIG_DIR%%\\plugins"
-rd /s /q %%BASEDIR%%\\temp
+cd /d "%%BASEDIR%%"
+%(python_path)s -c "import setuptools.build_meta; setuptools.build_meta.build_wheel(r'%%CONFIG_DIR%%\\plugins')"
 """
 
 create_plugin()
