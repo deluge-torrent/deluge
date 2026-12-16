@@ -145,9 +145,7 @@ class GtkUIBaseTestCase(UIBaseTestCase):
 
 
 @pytest.mark.gtkui
-@pytest.mark.skipif(
-    not gtkui_libs_available, reason='GTKUI dependencies not available'
-)
+@pytest.mark.skipif(not gtkui_libs_available, reason='GTKUI dependencies not available')
 class TestGtkUIDelugeScriptEntry(BaseTestCase, GtkUIBaseTestCase):
     @pytest.fixture(autouse=True)
     def set_var(self, request):
@@ -159,9 +157,7 @@ class TestGtkUIDelugeScriptEntry(BaseTestCase, GtkUIBaseTestCase):
 
 
 @pytest.mark.gtkui
-@pytest.mark.skipif(
-    not gtkui_libs_available, reason='GTKUI dependencies not available'
-)
+@pytest.mark.skipif(not gtkui_libs_available, reason='GTKUI dependencies not available')
 class TestGtkUIScriptEntry(BaseTestCase, GtkUIBaseTestCase):
     @pytest.fixture(autouse=True)
     def set_var(self, request):
