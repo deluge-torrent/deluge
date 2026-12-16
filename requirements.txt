@@ -1,9 +1,7 @@
 libtorrent
-twisted[tls]>=17.1
+twisted[tls]>=22.1.0
 rencode
-pyopenssl
 cryptography
-pyxdg
 pillow
 mako
 chardet
@@ -11,7 +9,7 @@ setproctitle
 pywin32; sys_platform == 'win32'
 certifi; sys_platform == 'win32'
 windows-curses; sys_platform == 'win32'
-zope.interface>=4.4.2
+zope.interface>=5.4
 distro; 'linux' in sys_platform or 'bsd' in sys_platform
 pygeoip
 ifaddr>=0.2.0

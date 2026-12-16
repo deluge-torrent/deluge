@@ -28,21 +28,18 @@ only exception is a dependency version that is incompatible with Deluge.
 
 ## Build
 
-- [setuptools]
+- [setuptools] _>= 77_
 - [setuptools-scm] _>= 7.1_ - Version from git tags.
 - [intltool] - Optional: Desktop file translation for \*nix.
 - [closure-compiler] - Minify javascript (alternative is [rjsmin])
 
 ## Common
 
-- [Twisted] _>= 17.1_ - Use `TLS` extras for `service_identity` and `idna`.
-- [OpenSSL] _>= 1.0.1_
-- [pyOpenSSL]
+- [Twisted] _>= 22.1.0_ - Use `TLS` extras for `pyOpenSSL`, `service_identity`, and `idna`.
 - [cryptography]
 - [rencode] _>= 1.0.2_ - Encoding library.
-- [PyXDG] - Access freedesktop.org standards for \*nix.
 - [xdg-utils] - Provides xdg-open for \*nix.
-- [zope.interface]
+- [zope.interface] _>= 5.4_
 - [chardet] - Optional: Encoding detection.
 - [setproctitle] - Optional: Renaming processes.
 - [Pillow] - Optional: Support for resizing tracker icons.
@@ -92,8 +89,6 @@ only exception is a dependency version that is incompatible with Deluge.
 [intltool]: https://freedesktop.org/wiki/Software/intltool/
 [closure-compiler]: https://developers.google.com/closure/compiler/
 [rjsmin]: https://pypi.org/project/rjsmin/
-[openssl]: https://www.openssl.org/
-[pyopenssl]: https://pyopenssl.org
 [cryptography]: https://cryptography.io
 [twisted]: https://twistedmatrix.com
 [pillow]: https://pypi.org/project/Pillow/
@@ -107,7 +102,6 @@ only exception is a dependency version that is incompatible with Deluge.
 [gtkosxapplication]: https://github.com/jralls/gtk-mac-integration
 [chardet]: https://chardet.github.io/
 [rencode]: https://github.com/aresch/rencode
-[pyxdg]: https://www.freedesktop.org/wiki/Software/pyxdg/
 [xdg-utils]: https://www.freedesktop.org/wiki/Software/xdg-utils/
 [gtk+]: https://www.gtk.org/
 [pycairo]: https://cairographics.org/pycairo/

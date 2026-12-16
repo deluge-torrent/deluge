@@ -809,9 +809,7 @@ dependencies = [
     { name = "certifi", marker = "sys_platform == 'win32'" },
     { name = "cryptography" },
     { name = "mako" },
-    { name = "pyopenssl" },
     { name = "pywin32", marker = "sys_platform == 'win32'" },
-    { name = "pyxdg" },
     { name = "rencode" },
     { name = "twisted", extra = ["tls"] },
     { name = "zope-interface", version = "8.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -832,7 +830,6 @@ all = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "cryptography" },
     { name = "libtorrent" },
     { name = "pre-commit", version = "4.6.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pre-commit", version = "4.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -851,7 +848,6 @@ libtorrent = [
     { name = "libtorrent" },
 ]
 tests = [
-    { name = "cryptography" },
     { name = "libtorrent" },
     { name = "pre-commit", version = "4.6.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pre-commit", version = "4.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -872,20 +868,17 @@ requires-dist = [
     { name = "mako" },
     { name = "pillow", marker = "extra == 'all'" },
     { name = "pygeoip", marker = "extra == 'all'" },
-    { name = "pyopenssl" },
     { name = "pywin32", marker = "sys_platform == 'win32'" },
-    { name = "pyxdg" },
     { name = "rencode" },
     { name = "setproctitle", marker = "extra == 'all'" },
-    { name = "twisted", extras = ["tls"], specifier = ">=17.1" },
+    { name = "twisted", extras = ["tls"], specifier = ">=22.1.0" },
     { name = "windows-curses", marker = "sys_platform == 'win32' and extra == 'all'" },
-    { name = "zope-interface", specifier = ">=4.4.2" },
+    { name = "zope-interface", specifier = ">=5.4" },
 ]
 provides-extras = ["all"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "cryptography" },
     { name = "libtorrent" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -899,7 +892,6 @@ dev = [
 ]
 libtorrent = [{ name = "libtorrent" }]
 tests = [
-    { name = "cryptography" },
     { name = "libtorrent" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -1848,15 +1840,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/eb/61/caa39686032d2ebdd04ff0ab5cbe163126c0066d98e00c9018646e42393b/pywin32-312-cp315-cp315-win32.whl", hash = "sha256:5c1fbe4a937a73ae9297384a3da38518cbc694c68ad8a809b2e19acd350f03ed", size = 6471159, upload-time = "2026-06-04T07:49:50.035Z" },
     { url = "https://files.pythonhosted.org/packages/0f/cd/7e1de64a4a6f69c04214169657ccab0d93a670ea50e35eb8f489d7378249/pywin32-312-cp315-cp315-win_amd64.whl", hash = "sha256:c2f03a0f73f804a13c2735b99392b0cd426bb4f2c4d0178e5ac966a0f21618d5", size = 7025293, upload-time = "2026-06-04T07:49:54.857Z" },
     { url = "https://files.pythonhosted.org/packages/23/ed/4532e9388e65fa16b46776ef47ad631a64eda1631884488af707666350ed/pywin32-312-cp315-cp315-win_arm64.whl", hash = "sha256:a8597d28f267b39074aef51fa593530082b39cbe5a074226096857b1fed2dfb9", size = 6840337, upload-time = "2026-06-04T07:49:57.531Z" },
-]
-
-[[package]]
-name = "pyxdg"
-version = "0.28"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b0/25/7998cd2dec731acbd438fbf91bc619603fc5188de0a9a17699a781840452/pyxdg-0.28.tar.gz", hash = "sha256:3267bb3074e934df202af2ee0868575484108581e6f3cb006af1da35395e88b4", size = 77776, upload-time = "2022-06-05T11:35:01Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/8d/cf41b66a8110670e3ad03dab9b759704eeed07fa96e90fdc0357b2ba70e2/pyxdg-0.28-py2.py3-none-any.whl", hash = "sha256:bdaf595999a0178ecea4052b7f4195569c1ff4d344567bccdc12dfdf02d545ab", size = 49520, upload-time = "2022-06-05T11:34:58.832Z" },
 ]
 
 [[package]]

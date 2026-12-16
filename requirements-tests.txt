@@ -4,5 +4,4 @@ pytest-twisted
 pytest-cov
 pytest-rerunfailures
 pre-commit
-cryptography
 setuptools

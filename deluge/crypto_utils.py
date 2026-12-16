@@ -15,12 +15,10 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
-from OpenSSL.crypto import FILETYPE_PEM
 from twisted.internet.ssl import (
     AcceptableCiphers,
-    Certificate,
     CertificateOptions,
-    KeyPair,
+    PrivateCertificate,
     TLSVersion,
 )
 
@@ -69,14 +67,15 @@ def get_context_factory(cert_path, pkey_path):
         twisted.internet.ssl.CertificateOptions: An OpenSSL context factory
     """
 
-    with open(cert_path) as cert:
-        certificate = Certificate.loadPEM(cert.read()).original
-    with open(pkey_path) as pkey:
-        private_key = KeyPair.load(pkey.read(), FILETYPE_PEM).original
+    with open(cert_path, encoding='utf-8') as cert_file:
+        cert_pem = cert_file.read()
+    with open(pkey_path, encoding='utf-8') as pkey_file:
+        pkey_pem = pkey_file.read()
+    private_cert = PrivateCertificate.loadPEM(cert_pem + '\n' + pkey_pem)
     ciphers = AcceptableCiphers.fromOpenSSLCipherString(TLS_CIPHERS)
     cert_options = CertificateOptions(
-        privateKey=private_key,
-        certificate=certificate,
+        privateKey=private_cert.privateKey.original,
+        certificate=private_cert.original,
         raiseMinimumTo=TLSVersion.TLSv1_2,
         acceptableCiphers=ciphers,
     )
