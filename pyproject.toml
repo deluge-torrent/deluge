@@ -1,35 +1,54 @@
 [build-system]
-requires = ["setuptools>=64", "setuptools-scm>=7.1", "wheel"]
+requires = ["setuptools>=77", "setuptools-scm>=7.1"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "deluge"
+description = "BitTorrent Client"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "AUTHORS"]
 requires-python = ">=3.10"
-# Provided by setup.py (version from setuptools_scm).
+authors = [{ name = "Deluge Team" }]
+maintainers = [{ name = "Calum Lind", email = "calumlind+deluge@gmail.com" }]
+keywords = ["torrent", "bittorrent", "p2p", "fileshare", "filesharing"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Environment :: X11 Applications :: GTK",
+    "Framework :: Twisted",
+    "Intended Audience :: End Users/Desktop",
+    "Programming Language :: Python",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX",
+    "Topic :: Internet",
+]
+# version from setuptools_scm; entry points from setup.py (conditional Windows debug scripts).
 dynamic = [
     "version",
-    "description",
-    "readme",
-    "license",
-    "authors",
-    "maintainers",
-    "keywords",
-    "classifiers",
-    "urls",
     "scripts",
     "gui-scripts",
     "entry-points",
 ]
 dependencies = [
-    "twisted[tls]>=17.1",
+    "twisted[tls]>=22.1.0",
     "rencode",
-    "pyopenssl",
     "cryptography",
-    "pyxdg",
     "mako",
     "pywin32; sys_platform == 'win32'",
     "certifi; sys_platform == 'win32'",
-    "zope.interface>=4.4.2",
+    "zope.interface>=5.4",
 ]
+
+[project.urls]
+Homepage = "https://deluge-torrent.org"
+"GitHub (mirror)" = "https://github.com/deluge-torrent/deluge"
+Sourcecode = "https://git.deluge-torrent.org/deluge"
+Issues = "https://dev.deluge-torrent.org/report/1"
+Discussion = "https://forum.deluge-torrent.org"
+Documentation = "https://deluge.readthedocs.io"
 
 [project.optional-dependencies]
 all = [
@@ -52,11 +71,19 @@ tests = [
     "pytest-cov",
     "pytest-rerunfailures",
     "pre-commit",
-    "cryptography",
     "setuptools",
+    "websockets==16.1.1; python_version < '3.11'",
+]
+docs = [
+    "sphinx==7.2.*",
+    "myst-parser==2.0.*",
+    "sphinx_rtd_theme==2.0.*",
+    "sphinxcontrib-spelling==8.0.*",
+    "sphinx-autodoc-typehints==1.25.*",
 ]
 dev = [
     { include-group = "tests" },
+    { include-group = "docs" },
     "sphinx-autobuild",
     "tox",
     "rjsmin",

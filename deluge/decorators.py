@@ -195,11 +195,7 @@ class CoroutineDeferred(defer.Deferred):
         """If the result wasn't awaited before the next context switch, we turn it into a deferred."""
         if self.awaited is None:
             self.awaited = False
-            try:
-                d = defer.Deferred.fromCoroutine(self.coro)
-            except AttributeError:
-                # Fallback for Twisted <= 21.2 without fromCoroutine
-                d = defer.ensureDeferred(self.coro)
+            d = defer.Deferred.fromCoroutine(self.coro)
             d.chainDeferred(self)
 
     def _callback_activate(self):

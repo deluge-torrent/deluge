@@ -1,9 +1,0 @@
-libtorrent
-pytest
-pytest-twisted
-pytest-cov
-pytest-rerunfailures
-pre-commit
-cryptography
-websockets==13.1
-setuptools

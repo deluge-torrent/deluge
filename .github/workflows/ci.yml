@@ -57,10 +57,6 @@ jobs:
       - name: Select libtorrent version
         run: uv pip install --reinstall "libtorrent==${{ matrix.libtorrent }}"
 
-      - name: Install WebTorrent test dependency
-        if: matrix.webtorrent
-        run: uv pip install "websockets==16.1.1"
-
       - name: Install security dependencies
         if: contains(env.SECURITY_TESTS, 'True')
         run: |
@@ -120,10 +116,6 @@ jobs:
 
       - name: Select libtorrent version
         run: uv pip install --reinstall "libtorrent==${{ matrix.libtorrent }}"
-
-      - name: Install WebTorrent test dependency
-        if: startsWith(matrix.libtorrent, '2.1.')
-        run: uv pip install "websockets==16.1.1"
 
       - name: Install OpenSSL
         run: |

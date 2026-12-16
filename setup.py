@@ -11,15 +11,15 @@
 import glob
 import os
 import platform
+import subprocess
 import sys
-from distutils.command.build import build as _build
-from distutils.command.clean import clean as _clean
-from distutils.command.install_data import install_data as _install_data
 from shutil import rmtree, which
 
 from setuptools import Command, find_packages, setup
+from setuptools.command.build import build as _build
 
-import msgfmt
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import msgfmt  # noqa: E402
 
 try:
     from sphinx.setup_command import BuildDoc
@@ -117,7 +117,7 @@ class BuildWebUI(Command):
 
 
 class CleanWebUI(Command):
-    description = 'Clean the documentation build and rst files'
+    description = 'Clean the WebUI build files'
     user_options = []
 
     def initialize_options(self):
@@ -177,19 +177,17 @@ class BuildTranslations(Command):
             for data_file in (desktop_data, metainfo_data):
                 # creates the translated file from .in file.
                 in_file = data_file + '.in'
-                intltool_merge_opts = '--utf8 --quiet'
+                cmd = [intltool_merge, '--utf8', '--quiet']
                 if 'xml' in data_file:
-                    intltool_merge_opts += ' --xml-style'
+                    cmd.append('--xml-style')
                 elif 'desktop' in data_file:
-                    intltool_merge_opts += ' --desktop-style'
+                    cmd.append('--desktop-style')
+                cmd.extend([po_dir, in_file, data_file])
 
                 print('Creating file: %s' % data_file)
-                os.system(
-                    'C_ALL=C '
-                    + '%s '
-                    * 5
-                    % (intltool_merge, intltool_merge_opts, po_dir, in_file, data_file)
-                )
+                env = os.environ.copy()
+                env['LC_ALL'] = 'C'
+                subprocess.run(cmd, env=env, check=True)
 
         print('Compiling po files from %s...' % po_dir)
         upto_date = False
@@ -264,25 +262,17 @@ class BuildPlugins(Command):
         for path in glob.glob(plugin_path):
             if os.path.exists(os.path.join(path, 'setup.py')):
                 if self.develop and self.install_dir:
-                    os.system(
-                        'cd '
-                        + path
-                        + '&& '
-                        + sys.executable
-                        + ' setup.py develop --install-dir=%s' % self.install_dir
-                    )
+                    cmd = [
+                        sys.executable,
+                        'setup.py',
+                        'develop',
+                        f'--install-dir={self.install_dir}',
+                    ]
                 elif self.develop:
-                    os.system(
-                        'cd ' + path + '&& ' + sys.executable + ' setup.py develop'
-                    )
+                    cmd = [sys.executable, 'setup.py', 'develop']
                 else:
-                    os.system(
-                        'cd '
-                        + path
-                        + '&& '
-                        + sys.executable
-                        + ' setup.py bdist_egg -d ..'
-                    )
+                    cmd = [sys.executable, 'setup.py', 'bdist_egg', '-d', '..']
+                subprocess.run(cmd, cwd=path, check=True)
 
 
 class CleanPlugins(Command):
@@ -305,11 +295,11 @@ class CleanPlugins(Command):
 
         for path in glob.glob(plugin_path):
             if os.path.exists(os.path.join(path, 'setup.py')):
-                c = 'cd ' + path + ' && ' + sys.executable + ' setup.py clean'
+                cmd = [sys.executable, 'setup.py', 'clean']
                 if self.all:
-                    c += ' -a'
-                print("Calling '%s'" % c)
-                os.system(c)
+                    cmd.append('-a')
+                print(f'Calling {cmd!r} in {path}')
+                subprocess.run(cmd, cwd=path, check=True)
 
             # Delete the .eggs
             if path[-4:] == '.egg':
@@ -349,7 +339,9 @@ class EggInfoPlugins(Command):
 
         for path in glob.glob(plugin_path):
             if os.path.exists(os.path.join(path, 'setup.py')):
-                os.system('cd ' + path + '&& ' + sys.executable + ' setup.py egg_info')
+                subprocess.run(
+                    [sys.executable, 'setup.py', 'egg_info'], cwd=path, check=True
+                )
 
 
 class Build(_build):
@@ -370,42 +362,40 @@ class Build(_build):
             print('Warning: libtorrent (libtorrent-rasterbar) not found: %s' % ex)
 
 
-class InstallData(_install_data):
-    """Custom class to fix `setup install` copying data files to incorrect location. (Bug #1389)"""
-
-    def finalize_options(self):
-        self.install_dir = None
-        self.set_undefined_options(
-            'install',
-            ('install_data', 'install_dir'),
-            ('root', 'root'),
-            ('force', 'force'),
-        )
-
-    def run(self):
-        _install_data.run(self)
-
-
-class Clean(_clean):
-    sub_commands = _clean.sub_commands + [
+class Clean(Command):
+    description = 'Clean up temporary files from build command'
+    user_options = [
+        ('build-base=', 'b', "base build directory (default: 'build')"),
+        ('all', 'a', 'remove all build output, not just temporary by-products'),
+    ]
+    boolean_options = ['all']
+    sub_commands = [
         ('clean_plugins', None),
         ('clean_trans', None),
         ('clean_webui', None),
     ]
+
+    def initialize_options(self):
+        self.build_base = None
+        self.all = None
+
+    def finalize_options(self):
+        self.set_undefined_options('build', ('build_base', 'build_base'))
 
     def run(self):
         # Remove deluge egg-info.
         root_egg_info_dir_path = 'deluge*.egg-info'
         for path in glob.glob(root_egg_info_dir_path):
             print('Deleting %s' % path)
-            for fpath in os.listdir(path):
-                os.remove(os.path.join(path, fpath))
-            os.removedirs(path)
+            rmtree(path)
 
         # Run all sub-commands (at least those that need to be run)
         for cmd_name in self.get_sub_commands():
             self.run_command(cmd_name)
-        _clean.run(self)
+
+        if self.all and self.build_base and os.path.exists(self.build_base):
+            print(f'Deleting {self.build_base}')
+            rmtree(self.build_base)
 
 
 cmdclass = {
@@ -415,7 +405,6 @@ cmdclass = {
     'build_plugins': BuildPlugins,
     'build_docs': BuildDoc,
     'spellcheck_docs': BuildDoc,
-    'install_data': InstallData,
     'clean_plugins': CleanPlugins,
     'clean_trans': CleanTranslations,
     'clean_docs': CleanDocs,
@@ -511,39 +500,8 @@ _package_data['deluge.ui.web'] = [
 ]
 _package_data['deluge.ui.gtk3'] = ['glade/*.ui']
 
-# Main setup
+# Main setup (static metadata is declared in pyproject.toml)
 setup(
-    name='deluge',
-    fullname='Deluge BitTorrent Client',
-    description='BitTorrent Client',
-    author='Deluge Team',
-    maintainer='Calum Lind',
-    maintainer_email='calumlind+deluge@gmail.com',
-    keywords='torrent bittorrent p2p fileshare filesharing',
-    long_description=open('README.md').read(),
-    long_description_content_type='text/markdown',
-    url='https://deluge-torrent.org',
-    project_urls={
-        'GitHub (mirror)': 'https://github.com/deluge-torrent/deluge',
-        'Sourcecode': 'http://git.deluge-torrent.org/deluge',
-        'Issues': 'https://dev.deluge-torrent.org/report/1',
-        'Discussion': 'https://forum.deluge-torrent.org',
-        'Documentation': 'https://deluge.readthedocs.io',
-    },
-    classifiers=[
-        'Development Status :: 4 - Beta',
-        'Environment :: Console',
-        'Environment :: Web Environment',
-        'Environment :: X11 Applications :: GTK',
-        'Framework :: Twisted',
-        'Intended Audience :: End Users/Desktop',
-        'Programming Language :: Python',
-        'Operating System :: MacOS :: MacOS X',
-        'Operating System :: Microsoft :: Windows',
-        'Operating System :: POSIX',
-        'Topic :: Internet',
-    ],
-    license='GPLv3+',
     cmdclass=cmdclass,
     data_files=_data_files,
     package_data=_package_data,
