@@ -18,7 +18,6 @@ from cryptography.x509.oid import NameOID
 from twisted.internet.ssl import (
     AcceptableCiphers,
     CertificateOptions,
-    PrivateCertificate,
     TLSVersion,
 )
 
@@ -67,15 +66,16 @@ def get_context_factory(cert_path, pkey_path):
         twisted.internet.ssl.CertificateOptions: An OpenSSL context factory
     """
 
-    with open(cert_path, encoding='utf-8') as cert_file:
-        cert_pem = cert_file.read()
-    with open(pkey_path, encoding='utf-8') as pkey_file:
-        pkey_pem = pkey_file.read()
-    private_cert = PrivateCertificate.loadPEM(cert_pem + '\n' + pkey_pem)
+    with open(cert_path, 'rb') as cert_file:
+        certificate = x509.load_pem_x509_certificate(cert_file.read())
+    with open(pkey_path, 'rb') as pkey_file:
+        private_key = serialization.load_pem_private_key(
+            pkey_file.read(), password=None
+        )
     ciphers = AcceptableCiphers.fromOpenSSLCipherString(TLS_CIPHERS)
     cert_options = CertificateOptions(
-        privateKey=private_cert.privateKey.original,
-        certificate=private_cert.original,
+        privateKey=private_key,
+        certificate=certificate,
         raiseMinimumTo=TLSVersion.TLSv1_2,
         acceptableCiphers=ciphers,
     )
