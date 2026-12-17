@@ -4,12 +4,12 @@
 # See LICENSE for more details.
 #
 import datetime
-import time
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
+from twisted.internet import reactor, task
 
 from deluge.common import create_localclient_account
 from deluge.config import Config
@@ -123,6 +123,9 @@ async def _create_daemon_and_client(daemon_factory, config_dir):
     # Open SSL port and set the certificate location in Deluge configuration
     config = Config('core.conf', config_dir=config_dir)
     config.set_item('ssl_torrents', True)
+    # Allow libtorrent to fall back to an OS-assigned port if the random port
+    # collides with a Windows excluded port range or an already-bound port.
+    config.set_item('listen_use_sys_port', True)
     config.save()
 
     # Pre-create the authentication credentials
@@ -184,28 +187,40 @@ class TestSslTorrents(BaseTestCase):
             )
 
         # Connect the two peers directly, without tracker
-        seeder_port = await seeder.core.get_ssl_listen_port()
+        seeder_port = 0
+        for _ in range(50):
+            seeder_port = await seeder.core.get_ssl_listen_port()
+            if seeder_port != 0:
+                break
+            await task.deferLater(reactor, 0.1, lambda: None)
         if seeder_port < 0:
             seeder_conf = await seeder.core.get_config()
             seeder_port = seeder_conf['listen_random_port'] + 1
+        assert seeder_port > 0, f'Seeder failed to bind SSL listen port: {seeder_port}'
+
         for torrent_id in torrent_ids.values():
             await leecher.core.connect_peer(torrent_id, '127.0.0.1', seeder_port)
 
         # Wait for transfers to be executed
         max_wait_seconds = 10
         all_finished = False
+        status_dict = {}
         while max_wait_seconds > 0:
             status_dict = await leecher.core.get_torrents_status(
-                {'id': list(torrent_ids.values())}, ['is_finished']
+                {'id': list(torrent_ids.values())},
+                ['is_finished', 'state', 'progress', 'num_peers'],
             )
             all_finished = all(status['is_finished'] for status in status_dict.values())
             if all_finished:
                 break
 
-            time.sleep(1)
+            await task.deferLater(reactor, 1, lambda: None)
             max_wait_seconds -= 1
 
-        assert all_finished
+        assert all_finished, (
+            f'SSL torrent transfers did not finish (seeder_port={seeder_port}): '
+            f'{status_dict}'
+        )
 
         # Ensure that certificates are removed on torrent removal
         certificate_location = leecher_config_dir / 'ssl_torrents_certs'
