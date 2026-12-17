@@ -6,6 +6,7 @@ docs/source/modules/deluge*.rst
 *.egg-info/
 *.dist-info/
 *.egg
+*.whl
 *.log
 __pycache__/
 *.py[cod]
