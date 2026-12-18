@@ -39,6 +39,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 
 - Fix passwords being ignored in dialogs such as Tray Password and Connection Manager.
 - Fix preferences unsupported by an older daemon. They are now disabled.
+- Fix UI freeze on Wayland when opening the path chooser completion or stored paths popups. (#531)
 
 ### Web UI
 
