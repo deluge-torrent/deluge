@@ -36,10 +36,6 @@ for i in (0xFFFE, 0xFFFF):
     noncharacter_translate[i] = ord('-')
 
 
-def gmtime():
-    return time.mktime(time.gmtime())
-
-
 def dummy(*v):
     pass
 
@@ -100,7 +96,7 @@ def make_meta_file_content(
     torrent_format=TorrentFormat.V1,
     ca_cert=None,
 ):
-    data = {'creation date': int(gmtime())}
+    data = {'creation date': int(time.time())}
     if url:
         data['announce'] = url.strip()
 
@@ -268,14 +264,15 @@ def makeinfo_lt(
     if not name:
         name = os.path.split(path)[1]
 
-    fs = lt.file_storage()
     if os.path.isfile(path):
-        lt.add_files(fs, path)
+        files = lt.list_files(path)
     else:
-        for p, f in subfiles(path):
-            fs.add_file(os.path.join(name, *p), os.path.getsize(f))
+        files = [
+            lt.create_file_entry(os.path.join(name, *p), os.path.getsize(f))
+            for p, f in subfiles(path)
+        ]
     torrent = lt.create_torrent(
-        fs, piece_size=piece_length, flags=torrent_format.to_lt_flag()
+        files, piece_size=piece_length, flags=torrent_format.to_lt_flag()
     )
 
     lt.set_piece_hashes(torrent, os.path.dirname(path))

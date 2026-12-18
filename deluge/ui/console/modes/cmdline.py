@@ -821,25 +821,13 @@ class CmdLine(BaseMode, Commander):
                 # Let's avoid listing all torrents twice if there's no pattern
                 if not empty and torrent_id.startswith(line):
                     # Highlight the matching part
-                    text = '{{!info!}}{}{{!input!}}{} - "{}"'.format(
-                        torrent_id[:line_len],
-                        torrent_id[line_len:],
-                        torrent_name,
-                    )
+                    text = f'{{!info!}}{torrent_id[:line_len]}{{!input!}}{torrent_id[line_len:]} - "{torrent_name}"'
                     possible_matches.append(text)
                 if torrent_name.startswith(line):
-                    text = '{{!info!}}{}{{!input!}}{} ({{!cyan!}}{}{{!input!}})'.format(
-                        escaped_name[:line_len],
-                        escaped_name[line_len:],
-                        torrent_id,
-                    )
+                    text = f'{{!info!}}{escaped_name[:line_len]}{{!input!}}{escaped_name[line_len:]} ({{!cyan!}}{torrent_id}{{!input!}})'
                     possible_matches.append(text)
                 elif torrent_name.lower().startswith(line.lower()):
-                    text = '{{!info!}}{}{{!input!}}{} ({{!cyan!}}{}{{!input!}})'.format(
-                        escaped_name[:line_len],
-                        escaped_name[line_len:],
-                        torrent_id,
-                    )
+                    text = f'{{!info!}}{escaped_name[:line_len]}{{!input!}}{escaped_name[line_len:]} ({{!cyan!}}{torrent_id}{{!input!}})'
                     possible_matches2.append(text)
 
         return possible_matches + possible_matches2

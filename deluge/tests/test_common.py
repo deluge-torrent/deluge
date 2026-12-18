@@ -150,6 +150,9 @@ class TestCommon:
         assert VersionSplit('1.4.0') > VersionSplit('1.4.0.dev123')
         assert VersionSplit('1.4.0.dev1') < VersionSplit('1.4.0')
         assert VersionSplit('1.4.0a1') < VersionSplit('1.4.0')
+        assert VersionSplit('2.2.1.dev65+g0522cc165') < VersionSplit('2.2.1')
+        assert VersionSplit('2.2.1.dev65+g0522cc165') > VersionSplit('2.2.1.dev64')
+        assert VersionSplit('2.2.1.dev65+g0522cc165') == VersionSplit('2.2.1.dev65')
 
     @pytest.mark.parametrize(
         ('human_size', 'expected'),

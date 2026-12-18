@@ -6,12 +6,12 @@
 
 import os
 import tempfile
+import time
 
 import pytest
 
 from deluge import metafile
-from deluge._libtorrent import LT_VERSION
-from deluge.common import VersionSplit
+from deluge.bencode import bdecode
 
 from . import common
 
@@ -26,6 +26,17 @@ def check_torrent(filename):
     from deluge.ui.common import TorrentInfo
 
     TorrentInfo(filename)
+
+
+@pytest.fixture
+def non_utc_tz(monkeypatch):
+    if not hasattr(time, 'tzset'):
+        pytest.skip('requires time.tzset')
+    with monkeypatch.context() as patch:
+        patch.setenv('TZ', 'IST-5:30')
+        time.tzset()
+        yield
+    time.tzset()
 
 
 class TestMetafile:
@@ -62,6 +73,19 @@ class TestMetafile:
 
             check_torrent(tmp_torrent)
 
+    @pytest.mark.usefixtures('non_utc_tz')
+    def test_creation_date(self, tmp_path):
+        data_file = tmp_path / 'testdata'
+        data_file.write_bytes(b'a' * 1024)
+        torrent_file = tmp_path / 'testdata.torrent'
+
+        before = int(time.time())
+        metafile.make_meta_file(str(data_file), '', 32768, target=str(torrent_file))
+        after = int(time.time())
+
+        torrent = bdecode(torrent_file.read_bytes())
+        assert before <= torrent[b'creation date'] <= after
+
     @pytest.mark.parametrize(
         'path',
         [
@@ -94,19 +118,6 @@ class TestMetafile:
             private=private,
             torrent_format=torrent_format,
         )
-
-        if (
-            torrent_format == metafile.TorrentFormat.HYBRID
-            and os.path.isdir(path)
-            and VersionSplit(LT_VERSION) <= VersionSplit('2.0.7.0')
-        ):
-            # Libtorrent didn't correctly follow the standard until version 2.0.7 included
-            # https://github.com/arvidn/libtorrent/commit/74d82a0cd7c2e9e3c4294901d7eb65e247050df4
-            # If last file is a padding, ignore that file and the last piece.
-            if our_info[b'files'][-1][b'path'][0] == b'.pad':
-                our_info[b'files'] = our_info[b'files'][:-1]
-                our_info[b'pieces'] = our_info[b'pieces'][:-32]
-                lt_info[b'pieces'] = lt_info[b'pieces'][:-32]
 
         assert our_info == lt_info
         assert our_piece_layers == lt_piece_layers

@@ -5,25 +5,41 @@ sections to distinguish the precise requirements for each module.
 
 All modules will require the [common](#common) section dependencies.
 
+## Support policy
+
+Deluge supports Linux distributions, so it should work with the Python and
+Twisted versions they ship. The minimums are the versions in the oldest Ubuntu
+LTS still in standard support, as it usually has older versions than other
+major distributions. Currently that is Ubuntu 22.04.
+
+When that release leaves standard support, raise the minimums only for a
+concrete benefit, such as a needed feature or removing compatibility code.
+Drop a Python version a year after it reaches end of life.
+
+Other dependencies' minimum versions are considered best effort.
+
+Avoid upper bounds on dependency versions. This can stop users getting later
+fixes for that dependency, and conflicts with using Deluge as a library. The
+only exception is a dependency version that is incompatible with Deluge.
+
 ## Prerequisite
 
 - [Python] _>= 3.10_
 
 ## Build
 
-- [setuptools]
+- [setuptools] _>= 77_
+- [setuptools-scm] _>= 7.1_ - Version from git tags.
 - [intltool] - Optional: Desktop file translation for \*nix.
 - [closure-compiler] - Minify javascript (alternative is [rjsmin])
 
 ## Common
 
-- [Twisted] _>= 17.1_ - Use `TLS` extras for `service_identity` and `idna`.
-- [OpenSSL] _>= 1.0.1_
-- [pyOpenSSL]
+- [Twisted] _>= 22.1.0_ - Use `TLS` extras for `pyOpenSSL`, `service_identity`, and `idna`.
+- [cryptography]
 - [rencode] _>= 1.0.2_ - Encoding library.
-- [PyXDG] - Access freedesktop.org standards for \*nix.
 - [xdg-utils] - Provides xdg-open for \*nix.
-- [zope.interface]
+- [zope.interface] _>= 5.4_
 - [chardet] - Optional: Encoding detection.
 - [setproctitle] - Optional: Renaming processes.
 - [Pillow] - Optional: Support for resizing tracker icons.
@@ -41,7 +57,7 @@ All modules will require the [common](#common) section dependencies.
 
 ## Core (deluged daemon)
 
-- [libtorrent] _>= 1.2.0_
+- [libtorrent] _>= 2.1.0_
 - [GeoIP] or [pygeoip] - Optional: IP address country lookup. (_Debian: `python-geoip`_)
 
 ## GTK UI
@@ -69,11 +85,11 @@ All modules will require the [common](#common) section dependencies.
 
 [python]: https://www.python.org/
 [setuptools]: https://setuptools.readthedocs.io/en/latest/
+[setuptools-scm]: https://setuptools-scm.readthedocs.io/
 [intltool]: https://freedesktop.org/wiki/Software/intltool/
 [closure-compiler]: https://developers.google.com/closure/compiler/
 [rjsmin]: https://pypi.org/project/rjsmin/
-[openssl]: https://www.openssl.org/
-[pyopenssl]: https://pyopenssl.org
+[cryptography]: https://cryptography.io
 [twisted]: https://twistedmatrix.com
 [pillow]: https://pypi.org/project/Pillow/
 [libtorrent]: https://libtorrent.org/
@@ -86,7 +102,6 @@ All modules will require the [common](#common) section dependencies.
 [gtkosxapplication]: https://github.com/jralls/gtk-mac-integration
 [chardet]: https://chardet.github.io/
 [rencode]: https://github.com/aresch/rencode
-[pyxdg]: https://www.freedesktop.org/wiki/Software/pyxdg/
 [xdg-utils]: https://www.freedesktop.org/wiki/Software/xdg-utils/
 [gtk+]: https://www.gtk.org/
 [pycairo]: https://cairographics.org/pycairo/
