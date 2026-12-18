@@ -14,12 +14,14 @@ import pytest_twisted
 from twisted.internet import defer, reactor
 from twisted.web.client import Agent, FileBodyProducer
 from twisted.web.http_headers import Headers
+from twisted.web.resource import Resource
 from twisted.web.static import File
 
 import deluge.component as component
+from deluge.error import InvalidPathError
 
 from . import common
-from .common_web import WebServerTestBase
+from .common_web import WebServerTestBase, upload_test_data_file
 
 common.disable_new_release_check()
 
@@ -121,14 +123,14 @@ class TestWebAPI(WebServerTestBase):
         assert not self.deluge_web.web_api.remove_host(conn[0])
 
     def test_get_torrent_info(self):
-        filename = common.get_test_data_file('test.torrent')
+        filename = upload_test_data_file('test.torrent')
         ret = self.deluge_web.web_api.get_torrent_info(filename)
         assert ret['name'] == 'azcvsupdater_2.6.2.jar'
         assert ret['info_hash'] == 'ab570cdd5a17ea1b61e970bb72047de141bce173'
         assert 'files_tree' in ret
 
     def test_get_torrent_info_with_md5(self):
-        filename = common.get_test_data_file('md5sum.torrent')
+        filename = upload_test_data_file('md5sum.torrent')
         ret = self.deluge_web.web_api.get_torrent_info(filename)
         # JSON dumping happens during response creation in normal usage
         # JSON serialization may fail if any of the dictionary items are byte arrays rather than strings
@@ -148,7 +150,7 @@ class TestWebAPI(WebServerTestBase):
     @pytest_twisted.inlineCallbacks
     def test_get_torrent_files(self):
         yield self.deluge_web.web_api.connect(self.host_id)
-        filename = common.get_test_data_file('test.torrent')
+        filename = upload_test_data_file('test.torrent')
         torrents = [
             {'path': filename, 'options': {'download_location': '/home/deluge/'}}
         ]
@@ -178,6 +180,32 @@ class TestWebAPI(WebServerTestBase):
         url = 'http://localhost:%d/%s' % (self.deluge_web.port, filename)
         res = yield self.deluge_web.web_api.download_torrent_from_url(url)
         assert res.endswith(filename)
+
+    @pytest_twisted.inlineCallbacks
+    def test_download_torrent_from_url_without_filename(self):
+        url_dir = Resource()
+        url_dir.putChild(b'', File(common.get_test_data_file('test.torrent')))
+        self.deluge_web.top_level.putChild(b'dl', url_dir)
+        url = 'http://localhost:%d/dl/' % self.deluge_web.port
+        res = yield self.deluge_web.web_api.download_torrent_from_url(url)
+        assert res.endswith('download.torrent')
+
+    @pytest.mark.parametrize(
+        'call',
+        [
+            pytest.param(lambda api, path: api.get_torrent_info(path), id='info'),
+            pytest.param(
+                lambda api, path: api.add_torrents([{'path': path, 'options': {}}]),
+                id='add',
+            ),
+            pytest.param(
+                lambda api, path: api.upload_plugin('plugin.egg', path), id='plugin'
+            ),
+        ],
+    )
+    def test_path_outside_temp_dir(self, call):
+        with pytest.raises(InvalidPathError):
+            call(self.deluge_web.web_api, common.get_test_data_file('test.torrent'))
 
     @pytest_twisted.inlineCallbacks
     def test_invalid_json(self):

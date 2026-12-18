@@ -7,6 +7,7 @@ import base64
 import os
 from base64 import b64encode
 from hashlib import sha1 as sha
+from pathlib import Path
 
 import pytest
 import pytest_twisted
@@ -21,10 +22,11 @@ import deluge.common
 import deluge.component as component
 import deluge.core.torrent
 from deluge._libtorrent import lt
+from deluge.configmanager import get_config_dir
 from deluge.conftest import BaseTestCase
 from deluge.core.core import Core
 from deluge.core.rpcserver import RPCServer
-from deluge.error import AddTorrentError, InvalidTorrentError
+from deluge.error import AddTorrentError, InvalidPathError, InvalidTorrentError
 
 from . import common
 
@@ -154,6 +156,15 @@ class TestCore(BaseTestCase):
         assert len(errors) == 1
         assert str(errors[0]).startswith('Torrent already in session')
 
+    def test_upload_plugin(self):
+        self.core.upload_plugin('plugin.egg', b64encode(b'egg'))
+        assert Path(get_config_dir('plugins'), 'plugin.egg').read_bytes() == b'egg'
+
+    def test_upload_plugin_outside_plugins_dir(self):
+        with pytest.raises(InvalidPathError):
+            self.core.upload_plugin('../plugin.egg', b64encode(b'egg'))
+        assert not Path(get_config_dir('plugin.egg')).exists()
+
     @pytest_twisted.inlineCallbacks
     def test_add_torrent_file(self):
         options = {}
@@ -168,6 +179,43 @@ class TestCore(BaseTestCase):
         with open(filename, 'rb') as _file:
             info_hash = sha(bencode(bdecode(_file.read())[b'info'])).hexdigest()
         assert torrent_id == info_hash
+
+    async def test_add_torrent_url_copies_torrent_file(self):
+        copies = Path(get_config_dir('copies'))
+        copies.mkdir()
+        self.core.config.config['copy_torrent_file'] = True
+        self.core.config.config['torrentfiles_location'] = str(copies)
+        url = (
+            'http://localhost:%d/ubuntu-9.04-desktop-i386.iso.torrent'
+            % self.listen_port
+        )
+        await self.core.add_torrent_url(url, {})
+        assert os.listdir(copies) == ['ubuntu-9.04-desktop-i386.iso.torrent']
+
+    async def test_torrent_copy_outside_location_is_ignored(self):
+        copies = Path(get_config_dir('copies'))
+        copies.mkdir()
+        self.core.config.config['copy_torrent_file'] = True
+        self.core.config.config['del_copy_torrent_file'] = True
+        self.core.config.config['torrentfiles_location'] = str(copies)
+        outside = Path(get_config_dir('outside.torrent'))
+        outside.write_bytes(b'keep')
+        filedump = b64encode(
+            Path(common.get_test_data_file('test.torrent')).read_bytes()
+        )
+
+        torrent_id = await self.core.add_torrent_file_async(
+            '../outside.torrent', filedump, {}
+        )
+        self.core.remove_torrent(torrent_id, False)
+        assert outside.read_bytes() == b'keep'
+
+    def test_set_ssl_torrent_cert_unknown_torrent(self):
+        certs_dir = Path(get_config_dir('ssl_torrents_certs'))
+        self.core.config.config['ssl_torrents_certs'] = str(certs_dir)
+        with pytest.raises(InvalidTorrentError):
+            self.core.set_ssl_torrent_cert('../x', 'crt', 'key', 'dh')
+        assert not (certs_dir.parent / 'x.crt.pem').exists()
 
     def test_add_torrent_file_invalid_filedump(self):
         options = {}

@@ -21,6 +21,9 @@ from twisted.web.http_headers import Headers
 from twisted.web.iweb import IAgent
 from zope.interface import implementer
 
+from deluge.common import safe_join
+from deluge.error import InvalidPathError
+
 log = logging.getLogger(__name__)
 
 
@@ -135,20 +138,22 @@ class HTTPDownloaderAgent:
                 message['content-disposition'] = content_disp
                 new_file_name = message.get_filename()
                 if new_file_name:
+                    download_dir = os.path.dirname(self.filename)
                     new_file_name = sanitise_filename(new_file_name)
-                    new_file_name = os.path.join(
-                        os.path.split(self.filename)[0], new_file_name
-                    )
+                    try:
+                        new_file_name = str(safe_join(download_dir, new_file_name))
+                    except InvalidPathError:
+                        log.warning('Ignoring server filename: %s', new_file_name)
+                    else:
+                        count = 1
+                        fileroot = os.path.splitext(new_file_name)[0]
+                        fileext = os.path.splitext(new_file_name)[1]
+                        while os.path.isfile(new_file_name):
+                            # Increment filename if already exists
+                            new_file_name = f'{fileroot}-{count}{fileext}'
+                            count += 1
 
-                    count = 1
-                    fileroot = os.path.splitext(new_file_name)[0]
-                    fileext = os.path.splitext(new_file_name)[1]
-                    while os.path.isfile(new_file_name):
-                        # Increment filename if already exists
-                        new_file_name = f'{fileroot}-{count}{fileext}'
-                        count += 1
-
-                    self.filename = new_file_name
+                        self.filename = new_file_name
 
             cont_type_header = headers.getRawHeaders(b'content-type')[0].decode()
             message = email.message.EmailMessage()

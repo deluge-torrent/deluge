@@ -331,6 +331,8 @@ class Core(CorePluginBase):
             deluge.configmanager.get_config_dir('blocklist.download'),
             on_retrieve_data,
             headers,
+            # The server must not choose a filename in the config dir.
+            force_filename=True,
         )
 
     def on_download_complete(self, blocklist):
