@@ -43,7 +43,7 @@ Monitors folders for .torrent files.
     assert plugin_info['Description'] == result
 
 
-def test_scan_finds_specific_builtin_plugins(builtin_egg_info_dir):
+def test_scan_finds_specific_builtin_plugins(builtin_dist_info_dir):
     """Well-known built-in plugins must all be present."""
     expected = [
         'AutoAdd',
@@ -58,15 +58,15 @@ def test_scan_finds_specific_builtin_plugins(builtin_egg_info_dir):
         'WebUi',
     ]
     pm = PluginManagerBase(
-        'core.conf', 'deluge.plugin.core', plugin_dirs=[builtin_egg_info_dir]
+        'core.conf', 'deluge.plugin.core', plugin_dirs=[builtin_dist_info_dir]
     )
     assert sorted(pm.available_plugins) == expected
 
 
-def test_plugin_info_all_values_are_strings(builtin_egg_info_dir):
+def test_plugin_info_all_values_are_strings(builtin_dist_info_dir):
     """All values from get_plugin_info must be strings, with Name and Version always set."""
     pm = PluginManagerBase(
-        'core.conf', 'deluge.plugin.core', plugin_dirs=[builtin_egg_info_dir]
+        'core.conf', 'deluge.plugin.core', plugin_dirs=[builtin_dist_info_dir]
     )
     for plugin in pm.available_plugins:
         info = pm.get_plugin_info(plugin)
@@ -75,6 +75,10 @@ def test_plugin_info_all_values_are_strings(builtin_egg_info_dir):
             assert isinstance(value, str), f'{plugin}: value for {key!r} is not str'
         assert info['Name'], f'{plugin}: Name is empty'
         assert info['Version'], f'{plugin}: Version is empty'
+        assert info['Author'], f'{plugin}: Author is empty'
+        assert info['License'], f'{plugin}: License is empty'
+        assert info['Home-page'], f'{plugin}: Home-page is empty'
+        assert info['Description'], f'{plugin}: Description is empty'
 
 
 def test_plugin_info_invalid_name():
@@ -83,6 +87,39 @@ def test_plugin_info_invalid_name():
     info = pm.get_plugin_info('NonExistentPlugin')
     assert info['Name'] == 'not available'
     assert info['Version'] == 'not available'
+
+
+def test_scan_whl_zip(fake_whl):
+    """A minimal .whl zip dropped in the plugins dir must be discovered."""
+    plugins_dir, _ = fake_whl
+    pm = PluginManagerBase('core.conf', 'deluge.plugin.core', plugin_dirs=[plugins_dir])
+    assert 'FakePlugin' in pm.available_plugins
+    info = pm.get_plugin_info('FakePlugin')
+    assert info['Name'] == 'FakePlugin'
+    assert info['Version'] == '0.1'
+    assert info['Author'] == 'Jane Doe'
+    assert info['Author-email'] == 'jane@example.com'
+    assert info['License'] == 'GPL-3.0-or-later'
+    assert info['Home-page'] == 'https://example.com/fakeplugin'
+    assert info['Description'] == 'Long description of FakePlugin.'
+
+
+def test_scan_dist_info_dir(tmp_path):
+    """An unpacked .dist-info directory must be discovered."""
+    plugins_dir = tmp_path / 'plugins'
+    dist_info = plugins_dir / 'fakeplugin-0.2.dist-info'
+    dist_info.mkdir(parents=True)
+    (dist_info / 'METADATA').write_text(
+        'Metadata-Version: 2.4\nName: FakePlugin\nVersion: 0.2\nSummary: DistInfo test\n'
+    )
+    (dist_info / 'entry_points.txt').write_text(
+        '[deluge.plugin.core]\nFakePlugin = fake_plugin:CorePlugin\n'
+    )
+
+    pm = PluginManagerBase('core.conf', 'deluge.plugin.core', plugin_dirs=[plugins_dir])
+    assert 'FakePlugin' in pm.available_plugins
+    assert pm.get_plugin_info('FakePlugin')['Version'] == '0.2'
+    assert pm.get_plugin_info('FakePlugin')['Description'] == 'DistInfo test'
 
 
 def test_scan_egg_zip(fake_egg):

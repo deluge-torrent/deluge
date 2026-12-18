@@ -10,6 +10,7 @@
 """PluginManagerBase"""
 
 import email
+import email.utils
 import importlib
 import importlib.abc
 import importlib.machinery
@@ -56,13 +57,19 @@ git repository to have an idea of what needs to be changed.
 """
 
 
-def _extract_egg(egg_path: Path, dest: Path) -> None:
-    """Extract a .egg zip to dest, skipping EGG-INFO metadata."""
+def _extract_archive(archive_path: Path, dest: Path) -> None:
+    """Extract a .whl or .egg zip to dest, skipping metadata directories."""
     dest.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(egg_path) as zf:
+    with zipfile.ZipFile(archive_path) as zf:
         for member in zf.namelist():
-            if not member.startswith('EGG-INFO/'):
-                zf.extract(member, dest)
+            top = member.split('/', 1)[0]
+            if top == 'EGG-INFO' or top.endswith('.dist-info'):
+                continue
+            zf.extract(member, dest)
+
+
+# Backwards-compatible alias for tests/callers importing _extract_egg.
+_extract_egg = _extract_archive
 
 
 def _read_egg_info(egg_info: 'Path | zipfile.Path') -> tuple[str, str]:
@@ -75,6 +82,26 @@ def _read_egg_info(egg_info: 'Path | zipfile.Path') -> tuple[str, str]:
     ep_path = egg_info / 'entry_points.txt'
     ep_txt = ep_path.read_text() if ep_path.is_file() else ''
     return pkg_info, ep_txt
+
+
+def _read_dist_info(dist_info: 'Path | zipfile.Path') -> tuple[str, str]:
+    """Read METADATA and entry_points.txt from a dist-info directory.
+
+    Accepts a filesystem Path or zipfile.Path pointing directly at the
+    dist-info directory (e.g. PluginName-1.0.dist-info/).
+    """
+    pkg_info = (dist_info / 'METADATA').read_text()
+    ep_path = dist_info / 'entry_points.txt'
+    ep_txt = ep_path.read_text() if ep_path.is_file() else ''
+    return pkg_info, ep_txt
+
+
+def _find_dist_info(zip_root: zipfile.Path) -> zipfile.Path:
+    """Locate the *.dist-info directory inside a wheel archive."""
+    for entry in zip_root.iterdir():
+        if entry.name.endswith('.dist-info') and entry.is_dir():
+            return entry
+    raise FileNotFoundError(f'No .dist-info directory found in {zip_root}')
 
 
 def _ep_module_root(entry_points: 'EntryPoints') -> str | None:
@@ -99,6 +126,12 @@ def _load_plugin_metadata(
 ) -> tuple[Path, str, str] | None:
     """Detect plugin type and read (location, pkg_info, ep_txt), or None."""
     match item_path.suffix:
+        case '.whl' if item_path.is_file():
+            location = item_path
+            pkg_info, ep_txt = _read_dist_info(_find_dist_info(zipfile.Path(location)))
+        case '.dist-info' if item_path.is_dir():
+            location = item_path.parent
+            pkg_info, ep_txt = _read_dist_info(item_path)
         case '.egg' if item_path.is_file():
             location = item_path
             pkg_info, ep_txt = _read_egg_info(zipfile.Path(location, 'EGG-INFO'))
@@ -117,15 +150,36 @@ def _load_plugin_metadata(
 
 
 def _parse_pkg_info(pkg_info: str) -> dict:
-    """Parse a PKG-INFO string and return a dict of metadata fields."""
+    """Parse a PKG-INFO or wheel METADATA string and return a dict of metadata fields."""
     metadata_msg = email.message_from_string(pkg_info)
     metadata_ver = metadata_msg.get('Metadata-Version')
 
     info = {key: metadata_msg.get(key, '') for key in METADATA_KEYS}
 
-    # Optional Description field in body (Metadata spec >=2.1)
+    # PEP 639 license expression fallback.
+    if not info['License']:
+        info['License'] = metadata_msg.get('License-Expression', '')
+
+    # PEP 621 authors with emails are serialized as Author-email: Name <addr>.
+    if not info['Author'] and info['Author-email']:
+        parsed = email.utils.getaddresses(metadata_msg.get_all('Author-email', []))
+        names = [name for name, _ in parsed if name]
+        addrs = [addr for _, addr in parsed if addr]
+        if names:
+            info['Author'] = ', '.join(names)
+            info['Author-email'] = ', '.join(addrs)
+
+    # PEP 621 [project.urls] Homepage fallback.
+    if not info['Home-page']:
+        for project_url in metadata_msg.get_all('Project-URL', []):
+            label, _, url = project_url.partition(',')
+            if label.strip().lower() == 'homepage' and url.strip():
+                info['Home-page'] = url.strip()
+                break
+
+    # Optional Description field in body (Metadata spec >=2.1).
     if not info['Description'] and (metadata_ver or '').startswith('2'):
-        info['Description'] = metadata_msg.get_payload().strip()
+        info['Description'] = metadata_msg.get_payload().strip() or info['Summary']
 
     return info
 
@@ -243,15 +297,15 @@ class _PluginDist:
 
         _install_pkg_resources_shim()
 
-        is_plugin_egg = self.location.is_file()
+        is_plugin_archive = self.location.is_file()
 
-        if is_plugin_egg:
+        if is_plugin_archive:
             plugin_dir = self._egg_cache_dir
-            # Extract if new plugin egg or egg has changed
+            # Extract if new plugin archive or archive has changed
             if not plugin_dir.exists() or (
                 self.location.stat().st_mtime_ns > plugin_dir.stat().st_mtime_ns
             ):
-                _extract_egg(self.location, plugin_dir)
+                _extract_archive(self.location, plugin_dir)
         else:
             plugin_dir = self.location
 
