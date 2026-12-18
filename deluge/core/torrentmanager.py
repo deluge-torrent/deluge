@@ -451,9 +451,11 @@ class TorrentManager(component.Component):
                         'Unable to add torrent, decoding filedump failed: %s' % ex
                     )
 
+        resume_data_loaded = False
         if resume_data:
             try:
                 add_torrent_params = lt.read_resume_data(resume_data)
+                resume_data_loaded = True
             except RuntimeError as ex:
                 log.warning('Unable to parse resume data: %s', ex)
                 add_torrent_params = filedump_atp or lt.add_torrent_params()
@@ -477,7 +479,7 @@ class TorrentManager(component.Component):
         elif magnet:
             magnet_info = get_magnet_info(magnet)
             if magnet_info:
-                if not resume_data:
+                if not resume_data_loaded:
                     add_torrent_params = lt.parse_magnet_uri(magnet)
                 add_torrent_params.name = magnet_info['name']
                 add_torrent_params.trackers = list(magnet_info['trackers'])
