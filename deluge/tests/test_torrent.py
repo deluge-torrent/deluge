@@ -80,17 +80,13 @@ class TestTorrent(BaseTestCase):
 
     def get_torrent_atp(self, filename):
         filename = common.get_test_data_file(filename)
-        with open(filename, 'rb') as _file:
-            info = lt.torrent_info(lt.bdecode(_file.read()))
-        atp = {
-            'ti': info,
-            'save_path': os.getcwd(),
-            'storage_mode': lt.storage_mode_t.storage_mode_sparse,
-            'flags': (
-                lt.torrent_flags.auto_managed
-                | lt.torrent_flags.duplicate_is_error & ~lt.torrent_flags.paused
-            ),
-        }
+        atp = lt.load_torrent_file(filename)
+        atp.save_path = os.getcwd()
+        atp.storage_mode = lt.storage_mode_t.storage_mode_sparse
+        atp.flags = (
+            lt.torrent_flags.auto_managed
+            | lt.torrent_flags.duplicate_is_error & ~lt.torrent_flags.paused
+        )
         return atp
 
     async def test_set_file_priorities(self):
