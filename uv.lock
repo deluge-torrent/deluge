@@ -891,7 +891,7 @@ provides-extras = ["all"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "libtorrent", specifier = ">=2.1.0" },
+    { name = "libtorrent", specifier = ">=2.0.0" },
     { name = "myst-parser", specifier = "==2.0.*" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -914,9 +914,9 @@ docs = [
     { name = "sphinx-rtd-theme", specifier = "==2.0.*" },
     { name = "sphinxcontrib-spelling", specifier = "==8.0.*" },
 ]
-libtorrent = [{ name = "libtorrent", specifier = ">=2.1.0" }]
+libtorrent = [{ name = "libtorrent", specifier = ">=2.0.0" }]
 tests = [
-    { name = "libtorrent", specifier = ">=2.1.0" },
+    { name = "libtorrent", specifier = ">=2.0.0" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-cov" },

@@ -11,7 +11,9 @@ import time
 import pytest
 
 from deluge import metafile
+from deluge._libtorrent import LT_VERSION
 from deluge.bencode import bdecode
+from deluge.common import VersionSplit
 
 from . import common
 
@@ -118,6 +120,19 @@ class TestMetafile:
             private=private,
             torrent_format=torrent_format,
         )
+
+        if (
+            torrent_format == metafile.TorrentFormat.HYBRID
+            and os.path.isdir(path)
+            and VersionSplit(LT_VERSION) <= VersionSplit('2.0.7.0')
+        ):
+            # Libtorrent didn't correctly follow the standard until version 2.0.7 included
+            # https://github.com/arvidn/libtorrent/commit/74d82a0cd7c2e9e3c4294901d7eb65e247050df4
+            # If last file is a padding, ignore that file and the last piece.
+            if our_info[b'files'][-1][b'path'][0] == b'.pad':
+                our_info[b'files'] = our_info[b'files'][:-1]
+                our_info[b'pieces'] = our_info[b'pieces'][:-32]
+                lt_info[b'pieces'] = lt_info[b'pieces'][:-32]
 
         assert our_info == lt_info
         assert our_piece_layers == lt_piece_layers
