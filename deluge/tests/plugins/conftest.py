@@ -8,32 +8,72 @@ from pathlib import Path
 import pytest
 
 import deluge.common
-from deluge.pluginmanagerbase import _extract_egg, _PluginDirFinder
+from deluge.pluginmanagerbase import _extract_archive, _PluginDirFinder
 
 
 @pytest.fixture(scope='session')
-def builtin_egg_info_dir(tmp_path_factory):
-    """Session-scoped: generate egg-info for all built-in plugins into a tmp dir.
+def builtin_dist_info_dir(tmp_path_factory):
+    """Session-scoped: build wheels for all built-in plugins into a tmp dir.
 
-    Runs ``setup.py egg_info --egg-base <tmp/plugins>`` for each built-in plugin
+    Runs ``setuptools.build_meta.build_wheel`` for each built-in plugin
     so the plugin scanner can discover them without polluting the source tree.
 
-    Returns the plugins/ Path containing all generated .egg-info directories.
+    Returns the plugins/ Path containing all built .whl files.
     """
     plugins_dir = tmp_path_factory.mktemp('builtin_plugins')
+    code = (
+        'import sys, setuptools.build_meta; '
+        'setuptools.build_meta.build_wheel(sys.argv[1])'
+    )
 
     plugin_src_root = Path(deluge.common.resource_filename('deluge', 'plugins'))
     for plugin_dir in sorted(plugin_src_root.iterdir()):
-        if not (plugin_dir / 'setup.py').is_file():
+        if not (plugin_dir / 'pyproject.toml').is_file():
             continue
 
         subprocess.run(
-            [sys.executable, 'setup.py', 'egg_info', '--egg-base', str(plugins_dir)],
+            [sys.executable, '-c', code, str(plugins_dir)],
             cwd=str(plugin_dir),
             check=True,
             capture_output=True,
         )
     return plugins_dir
+
+
+@pytest.fixture()
+def fake_whl(tmp_path):
+    """Create a minimal .whl zip in a plugins directory.
+
+    Includes a Python module (fake_plugin) with a resource file (config.ui)
+    and entry points, so it can be used for both discovery and resource tests.
+
+    Returns:
+        plugins_dir, whl_path
+    """
+    metadata = (
+        'Metadata-Version: 2.4\n'
+        'Name: FakePlugin\n'
+        'Version: 0.1\n'
+        'Summary: A fake wheel plugin\n'
+        'Author-email: Jane Doe <jane@example.com>\n'
+        'License-Expression: GPL-3.0-or-later\n'
+        'Project-URL: Homepage, https://example.com/fakeplugin\n'
+        '\n'
+        'Long description of FakePlugin.\n'
+    )
+    ep_txt = '[deluge.plugin.core]\nFakePlugin = fake_plugin:CorePlugin\n'
+    plugins_dir = tmp_path / 'plugins'
+    plugins_dir.mkdir()
+    whl_path = plugins_dir / 'fakeplugin-0.1-py3-none-any.whl'
+
+    with zipfile.ZipFile(whl_path, 'w') as zf:
+        zf.writestr('fakeplugin-0.1.dist-info/METADATA', metadata)
+        zf.writestr('fakeplugin-0.1.dist-info/entry_points.txt', ep_txt)
+        zf.writestr('fake_plugin/__init__.py', '')
+        zf.writestr('fake_plugin/config.ui', '<ui/>')
+        zf.writestr('fake_plugin/data/script.js', 'console.log("test");')
+
+    return plugins_dir, whl_path
 
 
 @pytest.fixture()
@@ -70,7 +110,7 @@ def installed_fake_plugin(fake_egg, tmp_path):
     """
     _, egg_path = fake_egg
     dest = tmp_path / 'extracted'
-    _extract_egg(egg_path, dest)
+    _extract_archive(egg_path, dest)
 
     finder = _PluginDirFinder(dest)
     sys.meta_path.insert(0, finder)

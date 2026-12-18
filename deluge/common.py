@@ -96,6 +96,12 @@ def get_version():
     return distribution('Deluge').version
 
 
+def _get_xdg_config_home() -> str:
+    return os.environ.get('XDG_CONFIG_HOME') or os.path.join(
+        os.path.expanduser('~'), '.config'
+    )
+
+
 def get_default_config_dir(filename: str | None = None) -> str:
     """
     :param filename: if None, only the config path is returned, if provided,
@@ -123,7 +129,12 @@ def get_default_config_dir(filename: str | None = None) -> str:
             return os.path.join(app_data_path, resource)
 
     else:
-        from xdg.BaseDirectory import save_config_path
+
+        def save_config_path(resource):
+            path = os.path.join(_get_xdg_config_home(), resource)
+            os.makedirs(path, mode=0o700, exist_ok=True)
+            return path
+
     if not filename:
         filename = ''
     try:
@@ -141,10 +152,8 @@ def get_default_download_dir():
     """
     download_dir = ''
     if not windows_check():
-        from xdg.BaseDirectory import xdg_config_home
-
         try:
-            user_dirs_path = os.path.join(xdg_config_home, 'user-dirs.dirs')
+            user_dirs_path = os.path.join(_get_xdg_config_home(), 'user-dirs.dirs')
             with open(user_dirs_path, encoding='utf8') as _file:
                 for line in _file:
                     if not line.startswith('#') and line.startswith('XDG_DOWNLOAD_DIR'):

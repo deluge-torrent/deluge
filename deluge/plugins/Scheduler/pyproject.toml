@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "Scheduler"
+version = "0.3"
+description = "Schedule limits on a per-hour per-day basis."
+license = "GPL-3.0-or-later"
+authors = [{ name = "Andrew Resch", email = "andrewresch@gmail.com" }]
+
+[project.urls]
+Homepage = "http://deluge-torrent.org"
+
+[project.entry-points."deluge.plugin.core"]
+Scheduler = "deluge_scheduler:CorePlugin"
+
+[project.entry-points."deluge.plugin.gtk3ui"]
+Scheduler = "deluge_scheduler:GtkUIPlugin"
+
+[project.entry-points."deluge.plugin.web"]
+Scheduler = "deluge_scheduler:WebUIPlugin"
+
+[tool.setuptools.packages.find]
+include = ["deluge_scheduler", "deluge_scheduler.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+deluge_scheduler = ["data/*"]

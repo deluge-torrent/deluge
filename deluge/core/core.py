@@ -118,7 +118,6 @@ class Core(component.Component):
         settings_pack = {
             'peer_fingerprint': peer_id,
             'user_agent': user_agent,
-            'ignore_resume_timestamps': True,
         }
         self.session = lt.session(settings_pack, flags=0)
 

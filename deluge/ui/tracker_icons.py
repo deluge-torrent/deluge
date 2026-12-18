@@ -61,6 +61,8 @@ class TrackerIcon:
         :returns: whether or not they're equal
         :rtype: boolean
         """
+        if not isinstance(other, TrackerIcon):
+            return NotImplemented
         return (
             os.path.samefile(self.filename, other.filename)
             or self.get_mimetype() == other.get_mimetype()
