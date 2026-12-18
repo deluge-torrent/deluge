@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from functools import partial
 
 import pytest
+import pytest_twisted
 from twisted.internet import defer, reactor, task
 
 from deluge.core.core import Core
@@ -92,7 +93,7 @@ class TestAlertManager:
         self.am = component.get('AlertManager')
         self.am.session = request.param()
 
-        component.start(['AlertManager'])
+        pytest_twisted.blockon(component.start(['AlertManager']))
 
     def test_register_handler(self):
         def handler(alert): ...
