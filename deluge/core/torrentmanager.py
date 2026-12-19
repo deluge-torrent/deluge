@@ -425,28 +425,37 @@ class TorrentManager(component.Component):
     ):
         """Create the add_torrent_params object for adding torrent to libtorrent."""
         trackers = None
+        filedump_atp = None
         if filedump:
-            try:
-                filedump_atp = lt.load_torrent_buffer(filedump)
-            except RuntimeError as ex:
-                raise AddTorrentError(
-                    'Unable to add torrent, decoding filedump failed: %s' % ex
-                )
-            torrent_info = filedump_atp.ti
-            tiers = list(filedump_atp.tracker_tiers)
-            trackers = [
-                {
-                    'url': url,
-                    'tier': tiers[idx] if idx < len(tiers) else 0,
-                }
-                for idx, url in enumerate(filedump_atp.trackers)
-            ]
-        else:
-            filedump_atp = None
+            if hasattr(lt, 'load_torrent_buffer'):
+                try:
+                    filedump_atp = lt.load_torrent_buffer(filedump)
+                except RuntimeError as ex:
+                    raise AddTorrentError(
+                        'Unable to add torrent, decoding filedump failed: %s' % ex
+                    )
+                torrent_info = filedump_atp.ti
+                tiers = list(filedump_atp.tracker_tiers)
+                trackers = [
+                    {
+                        'url': url,
+                        'tier': tiers[idx] if idx < len(tiers) else 0,
+                    }
+                    for idx, url in enumerate(filedump_atp.trackers)
+                ]
+            else:
+                try:
+                    torrent_info = lt.torrent_info(lt.bdecode(filedump))
+                except RuntimeError as ex:
+                    raise AddTorrentError(
+                        'Unable to add torrent, decoding filedump failed: %s' % ex
+                    )
 
+        resume_data_loaded = False
         if resume_data:
             try:
                 add_torrent_params = lt.read_resume_data(resume_data)
+                resume_data_loaded = True
             except RuntimeError as ex:
                 log.warning('Unable to parse resume data: %s', ex)
                 add_torrent_params = filedump_atp or lt.add_torrent_params()
@@ -459,18 +468,18 @@ class TorrentManager(component.Component):
             add_torrent_params.ti = torrent_info
             name = torrent_info.name()
             if not name:
-                name = (
+                files = (
                     torrent_info.layout()
-                    .file_path(0)
-                    .replace('\\', '/', 1)
-                    .split('/', 1)[0]
+                    if hasattr(torrent_info, 'layout')
+                    else torrent_info.files()
                 )
+                name = files.file_path(0).replace('\\', '/', 1).split('/', 1)[0]
             add_torrent_params.name = name
             torrent_id = str(torrent_info.info_hash())
         elif magnet:
             magnet_info = get_magnet_info(magnet)
             if magnet_info:
-                if not resume_data:
+                if not resume_data_loaded:
                     add_torrent_params = lt.parse_magnet_uri(magnet)
                 add_torrent_params.name = magnet_info['name']
                 add_torrent_params.trackers = list(magnet_info['trackers'])
