@@ -1431,9 +1431,33 @@ class Torrent:
         filepath = os.path.join(get_config_dir(), 'state', self.torrent_id + '.torrent')
 
         if filedump is None:
-            atp = lt.add_torrent_params()
-            atp.ti = self.torrent_info
-            filedump = lt.bencode(lt.write_torrent_file(atp))
+            trackers = self.handle.trackers()
+            url_seeds = self.handle.url_seeds()
+
+            # Use the API available in both libtorrent 2.0 and 2.1.
+            # Start from the torrent's original metainfo, then replace the
+            # mutable tracker and web-seed fields with the current handle state.
+            metainfo = lt.bdecode(
+                lt.bencode(lt.create_torrent(self.torrent_info).generate())
+            )
+            for key in (b'announce', b'announce-list', b'url-list'):
+                metainfo.pop(key, None)
+
+            if trackers:
+                tiers = {}
+                for tracker in trackers:
+                    tiers.setdefault(tracker['tier'], []).append(
+                        tracker['url'].encode('utf-8')
+                    )
+                metainfo[b'announce'] = trackers[0]['url'].encode('utf-8')
+                metainfo[b'announce-list'] = [tiers[tier] for tier in sorted(tiers)]
+
+            if url_seeds:
+                metainfo[b'url-list'] = [
+                    url.encode('utf-8') for url in sorted(url_seeds)
+                ]
+
+            filedump = lt.bencode(metainfo)
 
         write_file(filepath, filedump)
 

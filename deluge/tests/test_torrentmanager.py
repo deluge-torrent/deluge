@@ -10,6 +10,7 @@ import time
 import warnings
 from base64 import b64encode
 from unittest import mock
+from urllib.parse import quote_plus
 
 import pytest
 import pytest_twisted
@@ -45,6 +46,18 @@ class TestTorrentmanager(BaseTestCase):
             del self.core
 
         return component.shutdown().addCallback(on_shutdown)
+
+    def test_build_magnet_params_with_wss_tracker(self):
+        info_hash = '2dc5d0e71a66fe69649a640d39cb00a259704973'
+        tracker = 'wss://tracker.example/announce'
+        magnet = f'magnet:?xt=urn:btih:{info_hash}&tr={quote_plus(tracker)}'
+        options = self.tm._build_torrent_options({'download_location': os.getcwd()})
+        torrent_id, params = self.tm._build_torrent_params(
+            magnet=magnet, options=options
+        )
+
+        assert torrent_id == info_hash
+        assert params.trackers == [tracker]
 
     @pytest_twisted.inlineCallbacks
     def test_remove_torrent(self):
