@@ -28,6 +28,8 @@ jobs:
         python-version: ["3.10", "3.13"]
         include:
           - python-version: "3.10"
+            libtorrent-version: "2.0.5"
+          - python-version: "3.10"
             libtorrent-version: "2.0.11"
 
     steps:
