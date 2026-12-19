@@ -611,11 +611,18 @@ class Core(component.Component):
             [('<torrent_id>', 'Error removing torrent')]
         """
         log.info('Removing %d torrents from core.', len(torrent_ids))
-        self._require_torrent_access(torrent_ids)
+        errors = []
+        allowed_ids = []
+        for torrent_id in torrent_ids:
+            try:
+                self._require_torrent_access([torrent_id])
+            except InvalidTorrentError as ex:
+                errors.append((torrent_id, str(ex)))
+            else:
+                allowed_ids.append(torrent_id)
 
         def do_remove_torrents():
-            errors = []
-            for torrent_id in torrent_ids:
+            for torrent_id in allowed_ids:
                 try:
                     self.torrentmanager.remove(
                         torrent_id, remove_data=remove_data, save_state=False
