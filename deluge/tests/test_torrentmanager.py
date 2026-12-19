@@ -59,6 +59,72 @@ class TestTorrentmanager(BaseTestCase):
         assert torrent_id == info_hash
         assert params.trackers == [tracker]
 
+    def test_restore_magnet_wss_tracker_from_resume_data(self):
+        """A WSS tracker in native resume params must survive restoration."""
+        from deluge._libtorrent import lt
+
+        info_hash = '2dc5d0e71a66fe69649a640d39cb00a259704973'
+        tracker = 'wss://tracker.example/announce'
+        magnet = f'magnet:?xt=urn:btih:{info_hash}&tr={quote_plus(tracker)}'
+        resume_params = lt.parse_magnet_uri(magnet)
+        options = self.tm._build_torrent_options({'download_location': os.getcwd()})
+
+        with mock.patch.object(lt, 'read_resume_data', return_value=resume_params):
+            torrent_id, restored = self.tm._build_torrent_params(
+                magnet=magnet,
+                options=options,
+                resume_data=b'native-resume-data',
+            )
+
+        assert torrent_id == info_hash
+        assert restored.trackers == [tracker]
+
+    async def test_duplicate_torrent_merges_wss_tracker_into_existing_handle(self):
+        """A WSS tracker from modern params is merged into the live handle."""
+        from deluge._libtorrent import lt
+        from deluge.error import AddTorrentError
+
+        if not hasattr(lt.add_torrent_params(), 'info_hashes'):
+            pytest.skip('Modern add_torrent_params is unavailable')
+        filename = common.get_test_data_file('test.torrent')
+        with open(filename, 'rb') as source:
+            data = source.read()
+        torrent_id = await self.core.add_torrent_file_async(
+            filename, b64encode(data), {}
+        )
+        handle = self.tm.torrents[torrent_id].handle
+        tracker = 'wss://tracker.example/announce'
+
+        # Probe the actual runtime support. Some standard libtorrent builds
+        # expose the STUN setting but still reject WebTorrent tracker URLs.
+        original_trackers = handle.trackers()
+        handle.add_tracker({'url': tracker, 'tier': 2})
+        supports_wss_trackers = any(
+            item['url'] == tracker and item['tier'] == 2 for item in handle.trackers()
+        )
+        handle.replace_trackers(original_trackers)
+        if not supports_wss_trackers:
+            pytest.skip('WebTorrent tracker support is unavailable')
+
+        metainfo = lt.bdecode(data)
+        metainfo[b'announce'] = b'https://tracker0.example/announce'
+        metainfo[b'announce-list'] = [
+            [b'https://tracker0.example/announce'],
+            [b'https://tracker1.example/announce'],
+            [tracker.encode()],
+        ]
+        filedump = lt.bencode(metainfo)
+
+        with pytest.raises(AddTorrentError, match='already in session'):
+            self.tm._build_torrent_params(
+                options=self.tm._build_torrent_options({}),
+                filedump=filedump,
+            )
+
+        assert any(
+            item['url'] == tracker and item['tier'] == 2 for item in handle.trackers()
+        )
+
     @pytest_twisted.inlineCallbacks
     def test_remove_torrent(self):
         filename = common.get_test_data_file('test.torrent')
