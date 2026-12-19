@@ -129,6 +129,7 @@ DEFAULT_PREFS = {
     'cache_size': 512,
     'cache_expiry': 60,
     'auto_manage_prefer_seeds': False,
+    'webtorrent_stun_server': 'stun.l.google.com:19302',
     'shared': False,
     'super_seeding': False,
 }
@@ -477,6 +478,13 @@ class PreferencesManager(component.Component):
             )
 
         self.core.apply_session_settings(proxy_settings)
+
+    def _on_set_webtorrent_stun_server(self, key, value):
+        """Configure STUN when the libtorrent build includes WebTorrent."""
+        if key in self.core.session.get_settings():
+            self.core.apply_session_setting(key, value)
+        elif value != DEFAULT_PREFS[key]:
+            log.warning('Libtorrent does not support WebTorrent setting %s', key)
 
     def _on_set_rate_limit_ip_overhead(self, key, value):
         self.core.apply_session_setting('rate_limit_ip_overhead', value)
