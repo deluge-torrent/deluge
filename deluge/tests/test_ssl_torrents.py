@@ -205,6 +205,17 @@ class TestSslTorrents(BaseTestCase):
             seeder_port = seeder_conf['listen_random_port'] + 1
         assert seeder_port > 0, f'Seeder failed to bind SSL listen port: {seeder_port}'
 
+        # Wait for the seeder's torrents to finish checking and enter Seeding
+        # before connecting the leecher, otherwise the seeder drops the incoming
+        # SSL connection while the torrent is still Queued/Paused.
+        for _ in range(50):
+            seeder_status = await seeder.core.get_torrents_status(
+                {'id': list(torrent_ids.values())}, ['state']
+            )
+            if all(status['state'] == 'Seeding' for status in seeder_status.values()):
+                break
+            await task.deferLater(reactor, 0.1, lambda: None)
+
         for torrent_id in torrent_ids.values():
             await leecher.core.connect_peer(torrent_id, '127.0.0.1', seeder_port)
 
