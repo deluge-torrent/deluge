@@ -401,3 +401,71 @@ class TestTorrent(BaseTestCase):
         # Third diff request for ['name'] with no change must return an empty diff
         third = torrent.get_status(['name'], diff=True)
         assert third == {}
+
+    def test_get_status_diff_includes_tracker_updates(self):
+        """Tracker status/peers changes after a diff request must show up in the next diff."""
+        atp = self.get_torrent_atp('test_torrent.file.torrent')
+        handle = self.session.add_torrent(atp)
+        torrent = Torrent(handle, {})
+        keys = ['trackers_status', 'trackers_peers']
+
+        # First diff request records the (empty) dicts in prev_status.
+        first = torrent.get_status(keys, diff=True)
+        assert first == {'trackers_status': {}, 'trackers_peers': {}}
+
+        torrent.set_tracker_status('Announce OK', 'http://tracker.example/announce')
+        torrent.set_tracker_peers(5, 'http://tracker.example/announce')
+
+        second = torrent.get_status(keys, diff=True)
+        assert second['trackers_status'] == {
+            'http://tracker.example/announce': {'status': 'Announce OK', 'message': ''}
+        }
+        assert second['trackers_peers'] == {'http://tracker.example/announce': 5}
+
+    def test_set_tracker_status_message_change(self):
+        """A new message with the same status label must update the tracker status."""
+        atp = self.get_torrent_atp('test_torrent.file.torrent')
+        handle = self.session.add_torrent(atp)
+        torrent = Torrent(handle, {})
+        url = 'http://tracker.example/announce'
+
+        torrent.set_tracker_status('Error', url, 'connection refused')
+        assert torrent.trackers_status[url] == {
+            'status': 'Error',
+            'message': 'connection refused',
+        }
+
+        torrent.set_tracker_status('Error', url, 'timed out')
+        assert torrent.trackers_status[url] == {
+            'status': 'Error',
+            'message': 'timed out',
+        }
+        assert torrent.tracker_status == 'Error: timed out'
+
+    def test_trackers_cache(self):
+        atp = self.get_torrent_atp('test_torrent.file.torrent')
+        handle = self.session.add_torrent(atp)
+        mock_time = mock.Mock(return_value=time.time())
+        with mock.patch('time.time', mock_time):
+            torrent = Torrent(handle, {})
+            counter = itertools.count()
+            handle.trackers = mock.Mock(
+                side_effect=lambda: [
+                    {'tier': counter.__next__(), 'url': '', 'message': ''}
+                ]
+            )
+            first_trackers = torrent.get_lt_trackers()
+            assert first_trackers == [{'tier': 0, 'url': '', 'message': ''}], (
+                'sanity check'
+            )
+            assert first_trackers == torrent.trackers, 'cached trackers should be used'
+            torrent.set_trackers()
+            assert torrent.trackers == [{'tier': 1, 'url': '', 'message': ''}], (
+                'trackers should update'
+            )
+            assert torrent.get_lt_trackers() == [
+                {'tier': 2, 'url': '', 'message': ''}
+            ], 'trackers should update a second time'
+            # Advance time and verify cache expires and updates
+            mock_time.return_value += 10
+            assert torrent.trackers == [{'tier': 3, 'url': '', 'message': ''}]
