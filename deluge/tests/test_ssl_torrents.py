@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from twisted.internet import reactor, task
 
+from deluge._libtorrent import lt
 from deluge.common import create_localclient_account
 from deluge.config import Config
 from deluge.conftest import BaseTestCase
@@ -123,9 +124,15 @@ async def _create_daemon_and_client(daemon_factory, config_dir):
     # Open SSL port and set the certificate location in Deluge configuration
     config = Config('core.conf', config_dir=config_dir)
     config.set_item('ssl_torrents', True)
-    # Allow libtorrent to fall back to an OS-assigned port if the random port
-    # collides with a Windows excluded port range or an already-bound port.
-    config.set_item('listen_use_sys_port', True)
+    config.set_item('listen_interface', '127.0.0.1')
+    if hasattr(lt.session, 'ssl_listen_port'):
+        # Ask the OS directly for free ephemeral ports to avoid Windows excluded
+        # port ranges (WSAEACCES), which listen_system_port_fallback won't retry.
+        config.set_item('random_port', False)
+        config.set_item('listen_ports', [0, 0])
+        config.set_item('ssl_listen_ports', [0, 0])
+    else:
+        config.set_item('listen_use_sys_port', True)
     config.save()
 
     # Pre-create the authentication credentials
