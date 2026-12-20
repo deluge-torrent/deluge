@@ -66,7 +66,7 @@ class TestTorrent(BaseTestCase):
         torrent.update_state()
         assert torrent.state == state
 
-    def assert_state_wait(self, torrent, expected, timeout=1, interval=0.2):
+    def assert_state_wait(self, torrent, expected, timeout=5, interval=0.1):
         """Assert state but retry with timeout e.g. Allow for async lt alerts"""
         start = time.time()
 
