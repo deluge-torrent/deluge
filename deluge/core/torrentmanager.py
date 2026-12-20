@@ -390,7 +390,11 @@ class TorrentManager(component.Component):
             metadata = b''
         else:
             log.debug('prefetch metadata received')
-            metadata = torrent_info.info_section()
+            metadata = (
+                torrent_info.info_section()
+                if hasattr(torrent_info, 'info_section')
+                else torrent_info.metadata()
+            )
 
         log.debug('remove prefetch magnet from session')
         result_queue = self.prefetching_metadata.pop(torrent_id).result_queue

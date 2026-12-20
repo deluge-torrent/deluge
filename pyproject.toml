@@ -63,7 +63,7 @@ all = [
 
 [dependency-groups]
 # libtorrent is usually provided by the system, so it is not a project dependency.
-libtorrent = ["libtorrent>=2.0.0"]
+libtorrent = ["libtorrent>=1.2.0"]
 tests = [
     { include-group = "libtorrent" },
     "pytest",

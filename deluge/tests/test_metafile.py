@@ -107,6 +107,11 @@ class TestMetafile:
     @pytest.mark.parametrize('piece_length', [2**14, 2**15, 2**16])
     @pytest.mark.parametrize('private', [True, False])
     def test_create_info(self, path, torrent_format, piece_length, private):
+        if torrent_format.includes_v2() and VersionSplit(LT_VERSION) < VersionSplit(
+            '2.0.0.0'
+        ):
+            pytest.skip('libtorrent < 2.0 does not support v2/hybrid torrents')
+
         our_info, our_piece_layers = metafile.makeinfo(
             path,
             piece_length,

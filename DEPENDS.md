@@ -57,7 +57,7 @@ only exception is a dependency version that is incompatible with Deluge.
 
 ## Core (deluged daemon)
 
-- [libtorrent] _>= 2.0.0_
+- [libtorrent] _>= 1.2.0_
 - [GeoIP] or [pygeoip] - Optional: IP address country lookup. (_Debian: `python-geoip`_)
 
 ## GTK UI
