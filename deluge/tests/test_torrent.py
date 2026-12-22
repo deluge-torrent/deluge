@@ -67,7 +67,7 @@ class TestTorrent(BaseTestCase):
         torrent.update_state()
         assert torrent.state == state
 
-    def assert_state_wait(self, torrent, expected, timeout=1, interval=0.2):
+    def assert_state_wait(self, torrent, expected, timeout=5, interval=0.1):
         """Assert state but retry with timeout e.g. Allow for async lt alerts"""
         start = time.time()
 
@@ -81,7 +81,12 @@ class TestTorrent(BaseTestCase):
 
     def get_torrent_atp(self, filename):
         filename = common.get_test_data_file(filename)
-        atp = lt.load_torrent_file(filename)
+        if hasattr(lt, 'load_torrent_file'):
+            atp = lt.load_torrent_file(filename)
+        else:
+            atp = lt.add_torrent_params()
+            with open(filename, 'rb') as _file:
+                atp.ti = lt.torrent_info(lt.bdecode(_file.read()))
         atp.save_path = os.getcwd()
         atp.storage_mode = lt.storage_mode_t.storage_mode_sparse
         atp.flags = (
