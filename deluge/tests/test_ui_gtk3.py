@@ -12,11 +12,17 @@ import pytest
 
 @pytest.mark.gtkui
 class TestGTK3Common:
-    def setUp(self):
-        sys.modules['gi.repository'] = mock.MagicMock()
-
-    def tearDown(self):
-        pass
+    @pytest.fixture(autouse=True)
+    def mock_gi(self, monkeypatch):
+        for mod in (
+            'gi',
+            'gi.repository',
+            'gi.repository.Gdk',
+            'gi.repository.GdkPixbuf',
+            'gi.repository.GLib',
+            'gi.repository.Gtk',
+        ):
+            monkeypatch.setitem(sys.modules, mod, mock.MagicMock())
 
     def test_cmp(self):
         from deluge.ui.gtk3.common import cmp

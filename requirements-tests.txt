@@ -1,8 +1,0 @@
-libtorrent
-pytest
-pytest-twisted
-pytest-cov
-mock
-pre-commit
-pylint
-asyncmock; python_version <= '3.7'

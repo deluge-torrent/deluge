@@ -25,19 +25,15 @@ import time
 from contextlib import closing
 from datetime import datetime
 from importlib import resources
+from importlib.metadata import distribution
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 from urllib.parse import unquote_plus, urljoin
 from urllib.request import pathname2url
 
 from deluge.decorators import deprecated
 from deluge.error import InvalidPathError
-
-try:
-    from importlib.metadata import distribution
-except ImportError:
-    from pkg_resources import get_distribution as distribution
-
 
 try:
     import chardet
@@ -100,7 +96,13 @@ def get_version():
     return distribution('Deluge').version
 
 
-def get_default_config_dir(filename=None):
+def _get_xdg_config_home() -> str:
+    return os.environ.get('XDG_CONFIG_HOME') or os.path.join(
+        os.path.expanduser('~'), '.config'
+    )
+
+
+def get_default_config_dir(filename: str | None = None) -> str:
     """
     :param filename: if None, only the config path is returned, if provided,
                      a path including the filename will be returned
@@ -127,7 +129,12 @@ def get_default_config_dir(filename=None):
             return os.path.join(app_data_path, resource)
 
     else:
-        from xdg.BaseDirectory import save_config_path
+
+        def save_config_path(resource):
+            path = os.path.join(_get_xdg_config_home(), resource)
+            os.makedirs(path, mode=0o700, exist_ok=True)
+            return path
+
     if not filename:
         filename = ''
     try:
@@ -145,10 +152,8 @@ def get_default_download_dir():
     """
     download_dir = ''
     if not windows_check():
-        from xdg.BaseDirectory import xdg_config_home
-
         try:
-            user_dirs_path = os.path.join(xdg_config_home, 'user-dirs.dirs')
+            user_dirs_path = os.path.join(_get_xdg_config_home(), 'user-dirs.dirs')
             with open(user_dirs_path, encoding='utf8') as _file:
                 for line in _file:
                     if not line.startswith('#') and line.startswith('XDG_DOWNLOAD_DIR'):
@@ -300,19 +305,12 @@ def get_pixmap(fname):
 def resource_filename(module: str, path: str) -> str:
     """Get filesystem path for a non-python resource.
 
-    Abstracts getting module resource files. Originally created to
-    workaround pkg_resources.resource_filename limitations with
-    multiple Deluge packages installed.
+    Abstracts getting module resource files.
     """
     path = Path(path)
 
-    try:
-        with resources.as_file(resources.files(module) / path) as resource_file:
-            return str(resource_file)
-    except AttributeError:
-        # Python <= 3.8
-        with resources.path(module, path.parts[0]) as resource_file:
-            return str(resource_file.joinpath(*path.parts[1:]))
+    with resources.as_file(resources.files(module) / path) as resource_file:
+        return str(resource_file)
 
 
 def open_file(path, timestamp=None):
@@ -1171,6 +1169,7 @@ class VersionSplit:
             (?P<prerelversion>\d+(?:\.\d+)*)
         )?
         (?P<postdev>(\.post(?P<post>\d+))?(\.dev(?P<dev>\d+))?)?
+        (?:\+[\w.]+)?                  # local version, ignored for comparison
         $""",
             re.VERBOSE,
         )
@@ -1232,12 +1231,9 @@ AUTH_LEVEL_ADMIN = 10
 AUTH_LEVEL_DEFAULT = AUTH_LEVEL_NORMAL
 
 
-def create_auth_file():
+def create_auth_file(auth_file):
     import stat
 
-    import deluge.configmanager
-
-    auth_file = deluge.configmanager.get_config_dir('auth')
     # Check for auth file and create if necessary
     if not os.path.exists(auth_file):
         with open(auth_file, 'w', encoding='utf8') as _file:
@@ -1247,22 +1243,28 @@ def create_auth_file():
         os.chmod(auth_file, stat.S_IREAD | stat.S_IWRITE)
 
 
-def create_localclient_account(append=False):
+def create_localclient_account(
+    append: bool = False, auth_file: str | None = None
+) -> tuple[Literal['localclient'], str]:
     import random
     from hashlib import sha1 as sha
 
     import deluge.configmanager
 
-    auth_file = deluge.configmanager.get_config_dir('auth')
-    if not os.path.exists(auth_file):
-        create_auth_file()
+    if not auth_file:
+        auth_file = deluge.configmanager.get_config_dir('auth')
 
+    if not os.path.exists(auth_file):
+        create_auth_file(auth_file)
+
+    username = 'localclient'
+    password = sha(str(random.random()).encode('utf8')).hexdigest()
     with open(auth_file, 'a' if append else 'w', encoding='utf8') as _file:
         _file.write(
             ':'.join(
                 [
-                    'localclient',
-                    sha(str(random.random()).encode('utf8')).hexdigest(),
+                    username,
+                    password,
                     str(AUTH_LEVEL_ADMIN),
                 ]
             )
@@ -1270,6 +1272,7 @@ def create_localclient_account(append=False):
         )
         _file.flush()
         os.fsync(_file.fileno())
+    return username, password
 
 
 def get_localhost_auth():
@@ -1305,6 +1308,9 @@ def get_localhost_auth():
 
             if username == 'localclient':
                 return (username, password)
+
+    log.warning('Could not find localclient account in auth file.')
+    return None, None
 
 
 def set_env_variable(name, value):

@@ -143,10 +143,7 @@ class JSON(resource.Resource, component.Component):
             params = request_data['params']
             request_id = request_data['id']
         except KeyError as ex:
-            message = 'Invalid JSON request, missing param {} in {}'.format(
-                ex,
-                request_data,
-            )
+            message = f'Invalid JSON request, missing param {ex} in {request_data}'
             raise JSONException(message)
 
         result = None

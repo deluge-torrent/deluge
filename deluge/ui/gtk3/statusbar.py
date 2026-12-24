@@ -413,9 +413,8 @@ class StatusBar(component.Component):
         if self.max_connections_global < 0:
             label_string = '%s' % self.num_connections
         else:
-            label_string = '{} <small>({})</small>'.format(
-                self.num_connections,
-                self.max_connections_global,
+            label_string = (
+                f'{self.num_connections} <small>({self.max_connections_global})</small>'
             )
 
         self.connections_item.set_markup(label_string)
