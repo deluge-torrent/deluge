@@ -119,6 +119,10 @@ class Core(component.Component):
             'peer_fingerprint': peer_id,
             'user_agent': user_agent,
         }
+        if deluge.common.VersionSplit(LT_VERSION) < deluge.common.VersionSplit(
+            '2.0.0.0'
+        ):
+            settings_pack['ignore_resume_timestamps'] = True
         self.session = lt.session(settings_pack, flags=0)
 
         # Load the settings, if available.

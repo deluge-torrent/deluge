@@ -26,6 +26,14 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.10", "3.13"]
+        libtorrent-version: ["latest"]
+        include:
+          - python-version: "3.10"
+            libtorrent-version: "1.2.19"
+          - python-version: "3.10"
+            libtorrent-version: "2.0.5"
+          - python-version: "3.10"
+            libtorrent-version: "2.0.11"
 
     steps:
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
@@ -46,6 +54,11 @@ jobs:
       - name: Install dependencies
         run: |
           uv sync --group tests --extra all
+
+      - name: Override libtorrent version
+        if: matrix.libtorrent-version != 'latest'
+        run: |
+          uv pip install "libtorrent==${{ matrix.libtorrent-version }}"
 
       - name: Install security dependencies
         if: contains(env.SECURITY_TESTS, 'True')
