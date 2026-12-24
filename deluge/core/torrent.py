@@ -867,6 +867,12 @@ class Torrent:
                 )
             except AttributeError:
                 country = ''
+            except Exception as ex:
+                # Only ignore the IPv6 database error on IPv4-only GeoIP DBs
+                if 'supports IPv4 addresses, not IPv6' in str(ex):
+                    country = ''
+                else:
+                    raise
             else:
                 try:
                     country = ''.join(
