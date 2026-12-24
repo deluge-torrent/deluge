@@ -6,6 +6,9 @@
 # See LICENSE for more details.
 #
 
+import shutil
+import tempfile
+
 import pytest
 
 import deluge.common
@@ -15,7 +18,14 @@ from deluge import configmanager
 from deluge.conftest import BaseTestCase
 from deluge.ui.web.server import DelugeWeb
 
-from .common import ReactorOverride
+from .common import ReactorOverride, get_test_data_file
+
+
+def upload_test_data_file(filename):
+    """Copy a test data file into the temp dir, where browser uploads land."""
+    return shutil.copy(
+        get_test_data_file(filename), tempfile.mkdtemp(prefix='delugeweb-')
+    )
 
 
 @pytest.mark.usefixtures('daemon', 'component')
@@ -24,6 +34,11 @@ class WebServerTestBase(BaseTestCase):
     Base class for tests that need a running webapi
 
     """
+
+    @pytest.fixture(autouse=True)
+    def temp_dir(self, tmp_path, monkeypatch):
+        """Give each test its own temp dir, so test data is never inside it."""
+        monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
 
     def set_up(self):
         self.host_id = None

@@ -7,6 +7,7 @@
 import os
 import sys
 import tarfile
+from pathlib import Path
 from urllib.parse import quote_plus
 
 import pytest
@@ -31,10 +32,50 @@ from deluge.common import (
     is_magnet,
     is_url,
     parse_human_size,
+    safe_join,
     windows_check,
 )
+from deluge.error import InvalidPathError
 
 from .common import get_test_data_file
+
+windows_only = pytest.mark.skipif(not windows_check(), reason='Windows path syntax')
+
+
+class TestSafeJoin:
+    @pytest.mark.parametrize(
+        ('name', 'expected'),
+        [
+            ('plugin.egg', 'plugin.egg'),
+            ('sub/plugin.egg', 'sub/plugin.egg'),
+            ('sub/../plugin.egg', 'plugin.egg'),
+        ],
+    )
+    def test_inside(self, tmp_path, name, expected):
+        assert safe_join(tmp_path, name) == tmp_path / expected
+
+    @pytest.mark.parametrize(
+        'name',
+        [
+            '',
+            '.',
+            '..',
+            '../plugin.egg',
+            'sub/../../plugin.egg',
+            os.path.abspath(os.sep + 'plugin.egg'),
+            pytest.param('..\\plugin.egg', marks=windows_only, id='backslash-parent'),
+            pytest.param('Z:plugin.egg', marks=windows_only, id='other-drive'),
+            pytest.param('\\\\evil\\share\\plugin.egg', marks=windows_only, id='unc'),
+        ],
+    )
+    def test_outside(self, tmp_path, name):
+        with pytest.raises(InvalidPathError):
+            safe_join(tmp_path, name)
+
+    def test_joins_segments(self, tmp_path):
+        assert safe_join(tmp_path, 'sub', Path('plugin.egg')) == (
+            tmp_path / 'sub' / 'plugin.egg'
+        )
 
 
 class TestCommon:

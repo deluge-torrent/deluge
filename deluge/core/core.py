@@ -542,7 +542,8 @@ class Core(component.Component):
         else:
             with open(filename, 'rb') as _file:
                 data = _file.read()
-            return self.add_torrent_file(filename, b64encode(data), options)
+            # No filename, so a copy is named after the torrent, not the temp file.
+            return self.add_torrent_file('', b64encode(data), options)
         finally:
             try:
                 os.close(tmp_fd)
@@ -692,6 +693,9 @@ class Core(component.Component):
         Set the SSL certificates used to connect to SSL peers of the given torrent.
         """
         log.debug('adding ssl certificate to %s', torrent_id)
+        # The id names the cert files, so check it before writing them.
+        if torrent_id not in self.torrentmanager.torrents:
+            raise InvalidTorrentError('torrent_id is not in session')
         if save_to_disk:
             (
                 crt_file,
@@ -1145,6 +1149,7 @@ class Core(component.Component):
         the client side. ``plugin_data`` is a ``xmlrpc.Binary`` object of the file data,
         i.e. ``plugin_file.read()``"""
 
+        plugin_path = deluge.common.safe_join(get_config_dir('plugins'), filename)
         try:
             filedump = b64decode(filedump)
         except TypeError as ex:
@@ -1152,7 +1157,7 @@ class Core(component.Component):
             log.exception(ex)
             return
 
-        with open(os.path.join(get_config_dir(), 'plugins', filename), 'wb') as _file:
+        with open(plugin_path, 'wb') as _file:
             _file.write(filedump)
         component.get('CorePluginManager').scan_for_plugins()
 

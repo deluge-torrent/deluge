@@ -20,10 +20,15 @@ from twisted.internet.defer import Deferred, DeferredList
 from twisted.web import http, resource, server
 
 from deluge import component, httpdownloader
-from deluge.common import AUTH_LEVEL_DEFAULT, get_magnet_info, is_magnet
+from deluge.common import (
+    AUTH_LEVEL_DEFAULT,
+    get_magnet_info,
+    is_magnet,
+    safe_join,
+)
 from deluge.configmanager import get_config_dir
 from deluge.decorators import maybe_coroutine
-from deluge.error import NotAuthorizedError
+from deluge.error import InvalidPathError, NotAuthorizedError
 from deluge.i18n import get_languages
 from deluge.ui.client import client
 from deluge.ui.common import FileTree2, TorrentInfo
@@ -658,7 +663,10 @@ class WebApi(JSONComponent):
             return result
 
         tempdir = tempfile.mkdtemp(prefix='delugeweb-')
-        tmp_file = os.path.join(tempdir, url.split('/')[-1])
+        try:
+            tmp_file = str(safe_join(tempdir, url.split('/')[-1]))
+        except InvalidPathError:
+            tmp_file = os.path.join(tempdir, 'download.torrent')
         log.debug('filename: %s', tmp_file)
         headers = {}
         if cookie:
@@ -688,8 +696,9 @@ class WebApi(JSONComponent):
 
         :rtype: dictionary
         """
+        path = safe_join(tempfile.gettempdir(), filename.strip())
         try:
-            torrent_info = TorrentInfo(filename.strip(), 2)
+            torrent_info = TorrentInfo(path, 2)
             return torrent_info.as_dict('name', 'info_hash', 'files_tree')
         except Exception as ex:
             log.error(ex)
@@ -729,8 +738,9 @@ class WebApi(JSONComponent):
                 d = client.core.add_torrent_magnet(torrent['path'], torrent['options'])
                 deferreds.append(d)
             else:
-                filename = os.path.basename(torrent['path'])
-                with open(torrent['path'], 'rb') as _file:
+                path = safe_join(tempfile.gettempdir(), torrent['path'])
+                filename = path.name
+                with open(path, 'rb') as _file:
                     fdump = b64encode(_file.read())
                 log.info(
                     'Adding torrent from file `%s` with options `%r`',
@@ -899,7 +909,8 @@ class WebApi(JSONComponent):
         """Upload a plugin to config."""
         main_deferred = Deferred()
 
-        shutil.copyfile(path, os.path.join(get_config_dir(), 'plugins', filename))
+        path = safe_join(tempfile.gettempdir(), path)
+        shutil.copyfile(path, safe_join(get_config_dir('plugins'), filename))
         component.get('Web.PluginManager').scan_for_plugins()
 
         if client.is_localhost():
