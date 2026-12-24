@@ -37,6 +37,8 @@ log = logging.getLogger(__name__)
 # Drop a session's update_ui baseline once it has stopped polling, so a browser
 # that never logs out does not pin a copy of the whole torrent list forever.
 GRID_STATE_EXPIRY = 300
+# Cap baselines per auth session (e.g. multiple browser tabs) to bound memory.
+MAX_GRID_STATES_PER_SESSION = 16
 
 
 class JSONComponent(component.Component):
@@ -384,8 +386,9 @@ class WebApi(JSONComponent):
         self.hostlist = HostList()
         self.core_config = CoreConfig()
         self.event_queue = EventQueue()
-        # session_id -> the last torrent status sent to that browser, so
-        # update_ui can send only what changed. See _diff_against_grid_state.
+        # (session_id, client_id) -> the last torrent status sent to that
+        # browser tab, so update_ui can send only what changed. See
+        # _diff_against_grid_state.
         self.grid_state = {}
         try:
             self.sessionproxy = component.get('SessionProxy')
@@ -449,6 +452,7 @@ class WebApi(JSONComponent):
         return self.sessionproxy.start()
 
     def stop(self):
+        self.grid_state.clear()
         self.core_config.stop()
         self.sessionproxy.stop()
         return defer.succeed(True)
@@ -491,8 +495,10 @@ class WebApi(JSONComponent):
         d.addCallback(on_disconnect)
         return d
 
-    def _diff_against_grid_state(self, session_id, keys, filter_dict, torrents):
-        """Reduce a full status dict to what changed since this session's last update.
+    def _diff_against_grid_state(
+        self, session_id, keys, filter_dict, torrents, client_id=None
+    ):
+        """Reduce a full status dict to what changed since this tab's last update.
 
         Returns ``(torrents, removed)``. The first element is ``torrents``
         itself, unchanged, when there is no usable baseline and the caller has
@@ -503,17 +509,26 @@ class WebApi(JSONComponent):
         full update again after any error; see UI.js.
         """
         now = time.time()
-        for stale_id, state in list(self.grid_state.items()):
+        for stale_key, state in list(self.grid_state.items()):
             if now - state['time'] > GRID_STATE_EXPIRY:
-                del self.grid_state[stale_id]
+                del self.grid_state[stale_key]
 
-        state = self.grid_state.get(session_id)
-        self.grid_state[session_id] = {
+        state_key = (session_id, client_id)
+        state = self.grid_state.get(state_key)
+        self.grid_state[state_key] = {
             'keys': keys,
             'filter_dict': filter_dict,
             'sent': torrents,
             'time': now,
         }
+
+        session_keys = [k for k in self.grid_state if k[0] == session_id]
+        if len(session_keys) > MAX_GRID_STATES_PER_SESSION:
+            oldest = min(
+                (k for k in session_keys if k != state_key),
+                key=lambda k: self.grid_state[k]['time'],
+            )
+            del self.grid_state[oldest]
 
         # A different request shape makes the previous response no basis for a
         # diff: the browser is about to rebuild the grid anyway.
@@ -535,7 +550,7 @@ class WebApi(JSONComponent):
         return changed, removed
 
     @export
-    def update_ui(self, keys, filter_dict, diff=False):
+    def update_ui(self, keys, filter_dict, diff=False, client_id=None):
         """
         Gather the information required for updating the web interface.
 
@@ -544,11 +559,14 @@ class WebApi(JSONComponent):
         :param filter_dict: the filters to apply when selecting torrents.
         :type filter_dict: dictionary
         :param diff: if True, send only the fields that changed since this
-            session's last update, plus a list of torrents that went away.
+            tab's last update, plus a list of torrents that went away.
             The response says which form it took in its own ``diff`` key,
             since a request for a diff still gets a full status when there
             is no baseline to compare against.
         :type diff: bool
+        :param client_id: optional per-tab identifier so multiple browser tabs
+            sharing the same session cookie keep independent diff baselines.
+        :type client_id: str or None
         :returns: The torrent and UI information.
         :rtype: dictionary
         """
@@ -600,12 +618,12 @@ class WebApi(JSONComponent):
 
         def got_torrents(torrents):
             if not diff or session_id is None:
-                self.grid_state.pop(session_id, None)
+                self.grid_state.pop((session_id, client_id), None)
                 ui_info['torrents'] = torrents
                 return
 
             sent, removed = self._diff_against_grid_state(
-                session_id, keys, filter_dict, torrents
+                session_id, keys, filter_dict, torrents, client_id=client_id
             )
             ui_info['torrents'] = sent
             ui_info['removed'] = removed

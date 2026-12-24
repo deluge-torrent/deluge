@@ -446,11 +446,11 @@
          * @param {Object} torrents keyed by id. Either a full status for every
          *     torrent, or, when removed is given, only the fields that changed
          *     plus a full status for torrents the client has not seen.
-         * @param {Array} removed ids to drop, or null when torrents is a full
-         *     status and anything missing from it is gone.
          * @param {Boolean} wipe reload the grid from scratch.
+         * @param {Array} [removed] ids to drop, or omitted/null when torrents
+         *     is a full status and anything missing from it is gone.
          */
-        update: function (torrents, removed, wipe) {
+        update: function (torrents, wipe, removed) {
             var store = this.getStore();
 
             // Need to perform a complete reload of the torrent grid.

@@ -110,8 +110,11 @@ deluge.ui = {
         this.update = this.update.createDelegate(this);
         this.checkConnection = this.checkConnection.createDelegate(this);
 
-        // The grid starts empty, so the first update has to be a full one.
-        this.needsResync = true;
+        // Per-tab id so multiple tabs sharing the same session cookie keep
+        // independent diff baselines on the server.
+        this.clientId =
+            Math.random().toString(36).slice(2) + Date.now().toString(36);
+        this.needsResync = false;
         this.originalTitle = document.title;
     },
 
@@ -135,6 +138,7 @@ deluge.ui = {
             Deluge.Keys.Grid,
             filters,
             !this.needsResync,
+            this.clientId,
             {
                 success: this.onUpdate,
                 failure: this.onUpdateError,
@@ -218,10 +222,10 @@ deluge.ui = {
         // The server decides whether it could produce a diff; a request for one
         // still gets a full status when it has no baseline for this session.
         if (data['diff']) {
-            deluge.torrents.update(data['torrents'], data['removed']);
+            deluge.torrents.update(data['torrents'], false, data['removed']);
         } else {
             var wipe = !Ext.areObjectsEqual(this.filters, this.oldFilters);
-            deluge.torrents.update(data['torrents'], null, wipe);
+            deluge.torrents.update(data['torrents'], wipe);
         }
         deluge.statusbar.update(data['stats']);
         deluge.sidebar.update(data['filters']);

@@ -17,7 +17,11 @@ from twisted.web.http_headers import Headers
 from twisted.web.static import File
 
 import deluge.component as component
-from deluge.ui.web.json_api import GRID_STATE_EXPIRY, WebApi
+from deluge.ui.web.json_api import (
+    GRID_STATE_EXPIRY,
+    MAX_GRID_STATES_PER_SESSION,
+    WebApi,
+)
 
 from . import common
 from .common_web import WebServerTestBase
@@ -215,9 +219,13 @@ class TestGridDiff:
         self.api = WebApi.__new__(WebApi)
         self.api.grid_state = {}
 
-    def diff(self, torrents, keys=None, filters=None, session='s1'):
+    def diff(self, torrents, keys=None, filters=None, session='s1', client_id=None):
         return self.api._diff_against_grid_state(
-            session, keys or ['name'], filters if filters is not None else {}, torrents
+            session,
+            keys or ['name'],
+            filters if filters is not None else {},
+            torrents,
+            client_id=client_id,
         )
 
     def test_without_a_baseline_returns_everything(self):
@@ -281,8 +289,40 @@ class TestGridDiff:
 
     def test_forgets_a_session_that_stopped_polling(self):
         self.diff({'a': {'name': 'one'}})
-        self.api.grid_state['s1']['time'] -= GRID_STATE_EXPIRY + 1
+        self.api.grid_state[('s1', None)]['time'] -= GRID_STATE_EXPIRY + 1
         torrents = {'a': {'name': 'one'}}
         sent, _ = self.diff(torrents)
         assert sent is torrents
-        assert list(self.api.grid_state) == ['s1']
+        assert list(self.api.grid_state) == [('s1', None)]
+
+    def test_keeps_a_baseline_per_tab_in_same_session(self):
+        self.diff(
+            {'a': {'name': 'one', 'progress': 1}},
+            keys=['name', 'progress'],
+            client_id='tab1',
+        )
+        torrents = {'a': {'name': 'one', 'progress': 2}}
+        sent_tab2, removed_tab2 = self.diff(
+            torrents, keys=['name', 'progress'], client_id='tab2'
+        )
+        assert sent_tab2 is torrents
+        assert removed_tab2 == []
+        # Tab 1 still sees the change from its own baseline (1 -> 2).
+        sent_tab1, removed_tab1 = self.diff(
+            {'a': {'name': 'one', 'progress': 2}},
+            keys=['name', 'progress'],
+            client_id='tab1',
+        )
+        assert sent_tab1 == {'a': {'progress': 2}}
+        assert removed_tab1 == []
+
+    def test_caps_baselines_per_session(self):
+        import time
+
+        base = time.time() - 100
+        for i in range(MAX_GRID_STATES_PER_SESSION + 2):
+            self.diff({'a': {'name': 'one'}}, client_id=f'tab{i}')
+            self.api.grid_state[('s1', f'tab{i}')]['time'] = base + i
+        assert len(self.api.grid_state) == MAX_GRID_STATES_PER_SESSION
+        assert ('s1', 'tab0') not in self.api.grid_state
+        assert ('s1', 'tab1') not in self.api.grid_state
