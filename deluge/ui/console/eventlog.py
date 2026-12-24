@@ -72,7 +72,7 @@ class EventLog(component.Component):
 
     def on_torrent_finished(self, torrent_id):
         if component.get('TorrentList').config['ring_bell']:
-            import curses.beep
+            import curses
 
             curses.beep()
         self.write(

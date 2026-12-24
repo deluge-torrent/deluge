@@ -25,19 +25,15 @@ import time
 from contextlib import closing
 from datetime import datetime
 from importlib import resources
+from importlib.metadata import distribution
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 from urllib.parse import unquote_plus, urljoin
 from urllib.request import pathname2url
 
 from deluge.decorators import deprecated
 from deluge.error import InvalidPathError
-
-try:
-    from importlib.metadata import distribution
-except ImportError:
-    from pkg_resources import get_distribution as distribution
-
 
 try:
     import chardet
@@ -100,7 +96,13 @@ def get_version():
     return distribution('Deluge').version
 
 
-def get_default_config_dir(filename=None):
+def _get_xdg_config_home() -> str:
+    return os.environ.get('XDG_CONFIG_HOME') or os.path.join(
+        os.path.expanduser('~'), '.config'
+    )
+
+
+def get_default_config_dir(filename: str | None = None) -> str:
     """
     :param filename: if None, only the config path is returned, if provided,
                      a path including the filename will be returned
@@ -127,7 +129,12 @@ def get_default_config_dir(filename=None):
             return os.path.join(app_data_path, resource)
 
     else:
-        from xdg.BaseDirectory import save_config_path
+
+        def save_config_path(resource):
+            path = os.path.join(_get_xdg_config_home(), resource)
+            os.makedirs(path, mode=0o700, exist_ok=True)
+            return path
+
     if not filename:
         filename = ''
     try:
@@ -145,10 +152,8 @@ def get_default_download_dir():
     """
     download_dir = ''
     if not windows_check():
-        from xdg.BaseDirectory import xdg_config_home
-
         try:
-            user_dirs_path = os.path.join(xdg_config_home, 'user-dirs.dirs')
+            user_dirs_path = os.path.join(_get_xdg_config_home(), 'user-dirs.dirs')
             with open(user_dirs_path, encoding='utf8') as _file:
                 for line in _file:
                     if not line.startswith('#') and line.startswith('XDG_DOWNLOAD_DIR'):
@@ -300,9 +305,7 @@ def get_pixmap(fname):
 def resource_filename(module: str, path: str) -> str:
     """Get filesystem path for a non-python resource.
 
-    Abstracts getting module resource files. Originally created to
-    workaround pkg_resources.resource_filename limitations with
-    multiple Deluge packages installed.
+    Abstracts getting module resource files.
     """
     path = Path(path)
 
@@ -1166,6 +1169,7 @@ class VersionSplit:
             (?P<prerelversion>\d+(?:\.\d+)*)
         )?
         (?P<postdev>(\.post(?P<post>\d+))?(\.dev(?P<dev>\d+))?)?
+        (?:\+[\w.]+)?                  # local version, ignored for comparison
         $""",
             re.VERBOSE,
         )
@@ -1239,7 +1243,9 @@ def create_auth_file(auth_file):
         os.chmod(auth_file, stat.S_IREAD | stat.S_IWRITE)
 
 
-def create_localclient_account(append=False, auth_file=None):
+def create_localclient_account(
+    append: bool = False, auth_file: str | None = None
+) -> tuple[Literal['localclient'], str]:
     import random
     from hashlib import sha1 as sha
 
