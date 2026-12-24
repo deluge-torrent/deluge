@@ -40,7 +40,7 @@ Deluge.Formatters = (function () {
         hour: '2-digit',
         minute: '2-digit',
         second: '2-digit',
-        hour12: false,
+        hourCycle: 'h23',
     });
 
     return (Formatters = {
@@ -50,11 +50,11 @@ Deluge.Formatters = (function () {
          *
          * @param {Number} timestamp time in seconds since the Epoch.
          * @return {String} a string in the date representation of the current locale
-         * or "" if seconds < 0.
+         * or "" if seconds < 0 or not finite.
          */
         date: function (timestamp) {
             timestamp = timestamp * 1000;
-            if (timestamp < 0) {
+            if (!Number.isFinite(timestamp) || timestamp < 0) {
                 return '';
             } else {
                 return dateFormatter.format(new Date(timestamp));
