@@ -9,8 +9,9 @@
 import inspect
 import re
 import warnings
+from collections.abc import Callable, Coroutine
 from functools import wraps
-from typing import Any, Callable, Coroutine, TypeVar
+from typing import Any, TypeVar
 
 from twisted.internet import defer
 
@@ -143,6 +144,13 @@ def _overrides(stack, method, explicit_base_classes=None):
     return method
 
 
+class DelugeDeprecationWarning(DeprecationWarning):
+    """Warning about a deprecated Deluge feature.
+
+    Its own category so it can be filtered separately from library deprecations.
+    """
+
+
 def deprecated(func):
     """This is a decorator which can be used to mark function as deprecated.
 
@@ -152,13 +160,11 @@ def deprecated(func):
 
     @wraps(func)
     def depr_func(*args, **kwargs):
-        warnings.simplefilter('always', DeprecationWarning)  # Turn off filter
         warnings.warn(
             f'Call to deprecated function {func.__name__}.',
-            category=DeprecationWarning,
+            category=DelugeDeprecationWarning,
             stacklevel=2,
         )
-        warnings.simplefilter('default', DeprecationWarning)  # Reset filter
         return func(*args, **kwargs)
 
     return depr_func
@@ -189,11 +195,7 @@ class CoroutineDeferred(defer.Deferred):
         """If the result wasn't awaited before the next context switch, we turn it into a deferred."""
         if self.awaited is None:
             self.awaited = False
-            try:
-                d = defer.Deferred.fromCoroutine(self.coro)
-            except AttributeError:
-                # Fallback for Twisted <= 21.2 without fromCoroutine
-                d = defer.ensureDeferred(self.coro)
+            d = defer.Deferred.fromCoroutine(self.coro)
             d.chainDeferred(self)
 
     def _callback_activate(self):

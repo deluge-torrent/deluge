@@ -20,8 +20,11 @@ from twisted.internet.task import LoopingCall
 import deluge.common
 import deluge.component as component
 import deluge.configmanager
-from deluge._libtorrent import lt
+from deluge._libtorrent import LT_VERSION, lt
+from deluge.common import VersionSplit
 from deluge.event import ConfigValueChangedEvent
+
+LT_PRE_2 = VersionSplit(LT_VERSION) < VersionSplit('2.0.0.0')
 
 GeoIP = None
 try:
@@ -74,9 +77,11 @@ DEFAULT_PREFS = {
     'max_download_speed': -1.0,
     'max_upload_slots_global': 4,
     'max_half_open_connections': (
-        lambda: deluge.common.windows_check()
-        and (lambda: deluge.common.vista_check() and 4 or 8)()
-        or 50
+        lambda: (
+            deluge.common.windows_check()
+            and (lambda: deluge.common.vista_check() and 4 or 8)()
+            or 50
+        )
     )(),
     'max_connections_per_second': 20,
     'ignore_limits_on_local_network': True,
@@ -330,9 +335,9 @@ class PreferencesManager(component.Component):
     def _on_set_encryption(self, key, value):
         # Convert Deluge enc_level values to libtorrent enc_level values.
         pe_enc_level = {
-            0: lt.enc_level.plaintext,
-            1: lt.enc_level.rc4,
-            2: lt.enc_level.both,
+            0: lt.enc_level.pe_plaintext,
+            1: lt.enc_level.pe_rc4,
+            2: lt.enc_level.pe_both,
         }
         self.core.apply_session_settings(
             {
@@ -362,13 +367,15 @@ class PreferencesManager(component.Component):
         self.core.apply_session_setting('unchoke_slots_limit', value)
 
     def _on_set_max_half_open_connections(self, key, value):
-        self.core.apply_session_setting('half_open_limit', value)
+        if LT_PRE_2:
+            self.core.apply_session_setting('half_open_limit', value)
 
     def _on_set_max_connections_per_second(self, key, value):
         self.core.apply_session_setting('connection_speed', value)
 
     def _on_set_ignore_limits_on_local_network(self, key, value):
-        self.core.apply_session_setting('ignore_limits_on_local_network', value)
+        if LT_PRE_2:
+            self.core.apply_session_setting('ignore_limits_on_local_network', value)
 
     def _on_set_share_ratio_limit(self, key, value):
         # This value is a float percentage in deluge, but libtorrent needs int percentage.
@@ -458,9 +465,10 @@ class PreferencesManager(component.Component):
             'proxy_hostnames': value['proxy_hostnames'],
             'proxy_peer_connections': value['proxy_peer_connections'],
             'proxy_tracker_connections': value['proxy_tracker_connections'],
-            'force_proxy': value['force_proxy'],
             'anonymous_mode': value['anonymous_mode'],
         }
+        if LT_PRE_2:
+            proxy_settings['force_proxy'] = value['force_proxy']
 
         if value['type'] == lt.proxy_type_t.i2p_proxy:
             proxy_settings.update(
@@ -497,10 +505,12 @@ class PreferencesManager(component.Component):
             log.warning('Unable to find GeoIP database file: %s', geoipdb_path)
 
     def _on_set_cache_size(self, key, value):
-        self.core.apply_session_setting('cache_size', value)
+        if LT_PRE_2:
+            self.core.apply_session_setting('cache_size', value)
 
     def _on_set_cache_expiry(self, key, value):
-        self.core.apply_session_setting('cache_expiry', value)
+        if LT_PRE_2:
+            self.core.apply_session_setting('cache_expiry', value)
 
     def _on_auto_manage_prefer_seeds(self, key, value):
         self.core.apply_session_setting('auto_manage_prefer_seeds', value)

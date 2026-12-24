@@ -26,6 +26,14 @@ from deluge.ui.web.server import DelugeWeb
 
 from . import common
 
+# Allow running other tests without GTKUI dependencies available
+try:
+    from deluge.ui.gtk3 import gtkui
+except (ImportError, ValueError):
+    gtkui_libs_available = False
+else:
+    gtkui_libs_available = True
+
 DEBUG_COMMAND = False
 
 sys_stdout = sys.stdout
@@ -132,13 +140,12 @@ class GtkUIBaseTestCase(UIBaseTestCase):
     def test_start_gtk3ui(self):
         self.patch(sys, 'argv', self.var['sys_arg_cmd'])
 
-        from deluge.ui.gtk3 import gtkui
-
         with mock.patch.object(gtkui.GtkUI, 'start', autospec=True):
             self.exec_command()
 
 
 @pytest.mark.gtkui
+@pytest.mark.skipif(not gtkui_libs_available, reason='GTKUI dependencies not available')
 class TestGtkUIDelugeScriptEntry(BaseTestCase, GtkUIBaseTestCase):
     @pytest.fixture(autouse=True)
     def set_var(self, request):
@@ -150,6 +157,7 @@ class TestGtkUIDelugeScriptEntry(BaseTestCase, GtkUIBaseTestCase):
 
 
 @pytest.mark.gtkui
+@pytest.mark.skipif(not gtkui_libs_available, reason='GTKUI dependencies not available')
 class TestGtkUIScriptEntry(BaseTestCase, GtkUIBaseTestCase):
     @pytest.fixture(autouse=True)
     def set_var(self, request):

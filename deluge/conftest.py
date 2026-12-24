@@ -4,6 +4,7 @@
 # See LICENSE for more details.
 #
 import asyncio
+import socket
 import tempfile
 import warnings
 from pathlib import Path
@@ -25,11 +26,22 @@ from deluge.ui.client import client as _client
 DEFAULT_LISTEN_PORT = 58900
 
 
+def _get_free_port():
+    """Return an OS-assigned free TCP port on localhost.
+
+    Avoids hardcoded ports in 49152-65535 that can collide with Windows
+    Hyper-V / WinNAT excluded port ranges (WSAEACCES).
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
 @pytest.fixture
 def listen_port(request):
     if request and 'daemon' in request.fixturenames:
         try:
-            return request.getfixturevalue('daemon').listen_port
+            return request.getfixturevalue('daemon').options['listen_port']
         except Exception:
             pass
     return DEFAULT_LISTEN_PORT
@@ -95,19 +107,19 @@ async def daemon_factory():
     created_daemons = []
 
     async def _make_daemon(
-        listen_port=DEFAULT_LISTEN_PORT,
+        listen_port=None,
         logfile=None,
         custom_script='',
         config_dir=Path(),
     ):
         exception_error = RuntimeError('Failed to start daemon')
         for _ in range(10):
+            port = _get_free_port() if listen_port is None else listen_port
             try:
                 d, daemon_proc = common.start_core(
-                    listen_port=listen_port,
+                    listen_port=port,
                     logfile=logfile,
                     timeout=5,
-                    timeout_msg='Timeout!',
                     custom_script=custom_script,
                     print_stdout=True,
                     print_stderr=True,
@@ -118,7 +130,8 @@ async def daemon_factory():
                 return daemon_proc
             except CannotListenError as ex:
                 exception_error = ex
-                listen_port += 1
+                if listen_port is not None:
+                    listen_port += 1
             except (KeyboardInterrupt, SystemExit):
                 raise
         else:
@@ -135,7 +148,6 @@ async def daemon_factory():
 
 @pytest_twisted.async_yield_fixture
 async def daemon(request, config_dir, tmp_path, daemon_factory):
-    listen_port = DEFAULT_LISTEN_PORT
     logfile = tmp_path / 'daemon.log'
 
     if hasattr(request.cls, 'daemon_custom_script'):
@@ -144,7 +156,6 @@ async def daemon(request, config_dir, tmp_path, daemon_factory):
         custom_script = ''
 
     daemon = await daemon_factory(
-        listen_port=listen_port,
         logfile=logfile,
         custom_script=custom_script,
         config_dir=config_dir,
