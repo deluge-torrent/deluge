@@ -39,7 +39,6 @@ def decode_int(x, f, depth=0):
 
 def decode_string(x, f, depth=0):
     colon = x.index(BYTE_SEP, f)
-    n = int(x[f:colon])
     # The length must be numeric digits only
     if not x[f:colon].isdigit():
         raise ValueError
@@ -50,7 +49,7 @@ def decode_string(x, f, depth=0):
     return (x[colon : colon + n], colon + n)
 
 
-def decode_list(x, f, depth):
+def decode_list(x, f, depth=0):
     if depth > MAX_DEPTH:
         raise BTFailure('Too much nesting in list')
     r, f = [], f + 1
@@ -60,7 +59,7 @@ def decode_list(x, f, depth):
     return (r, f + 1)
 
 
-def decode_dict(x, f, depth):
+def decode_dict(x, f, depth=0):
     if depth > MAX_DEPTH:
         raise BTFailure('Too much nesting in dict')
     r, f = {}, f + 1
@@ -102,27 +101,27 @@ class Bencached:
         self.bencoded = s
 
 
-def encode_bencached(x, r):
+def encode_bencached(x, r, depth=0):
     r.append(x.bencoded)
 
 
-def encode_int(x, r):
+def encode_int(x, r, depth=0):
     r.extend((INT_DELIM, str(x).encode('utf8'), END_DELIM))
 
 
-def encode_bool(x, r):
+def encode_bool(x, r, depth=0):
     encode_int(1 if x else 0, r)
 
 
-def encode_string(x, r):
+def encode_string(x, r, depth=0):
     encode_bytes(x.encode('utf8'), r)
 
 
-def encode_bytes(x, r):
+def encode_bytes(x, r, depth=0):
     r.extend((str(len(x)).encode('utf8'), BYTE_SEP, x))
 
 
-def encode_list(x, r, depth):
+def encode_list(x, r, depth=0):
     if depth > MAX_DEPTH:
         raise BTFailure('Too much nesting in list')
     r.append(LIST_DELIM)
@@ -131,7 +130,7 @@ def encode_list(x, r, depth):
     r.append(END_DELIM)
 
 
-def encode_dict(x, r, depth):
+def encode_dict(x, r, depth=0):
     if depth > MAX_DEPTH:
         raise BTFailure('Too much nesting in dict')
     r.append(DICT_DELIM)
@@ -146,14 +145,14 @@ def encode_dict(x, r, depth):
 
 
 encode_func = {}
-encode_func[Bencached] = lambda x, r, d: encode_bencached(x, r)
-encode_func[int] = lambda x, r, d: encode_int(x, r)
+encode_func[Bencached] = encode_bencached
+encode_func[int] = encode_int
 encode_func[list] = encode_list
 encode_func[tuple] = encode_list
 encode_func[dict] = encode_dict
-encode_func[bool] = lambda x, r, d: encode_bool(x, r)
-encode_func[str] = lambda x, r, d: encode_string(x, r)
-encode_func[bytes] = lambda x, r, d: encode_bytes(x, r)
+encode_func[bool] = encode_bool
+encode_func[str] = encode_string
+encode_func[bytes] = encode_bytes
 
 
 def bencode(x):

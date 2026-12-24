@@ -42,12 +42,19 @@ class TestBencode:
             bencode.bdecode(b' 3:abc')
         with pytest.raises(bencode.BTFailure):
             bencode.bdecode(b' +3:abc')
+        with pytest.raises(bencode.BTFailure):
+            bencode.bdecode(b'd 3:abci1ee')
+        with pytest.raises(bencode.BTFailure):
+            bencode.bdecode(b'd+3:abci1ee')
 
     def test_bencode_recursion_decode(self):
         nesting_level = 200
         data = b'l' * nesting_level + b'i1e' + b'e' * nesting_level
         with pytest.raises(bencode.BTFailure):
             bencode.bdecode(data)
+        dict_data = b'd1:a' * nesting_level + b'i1e' + b'e' * nesting_level
+        with pytest.raises(bencode.BTFailure):
+            bencode.bdecode(dict_data)
 
     def test_bencode_recursion_encode(self):
         obj = 'a'
@@ -55,3 +62,8 @@ class TestBencode:
             obj = [obj]
         with pytest.raises(bencode.BTFailure):
             bencode.bencode(obj)
+        dict_obj = 'a'
+        for _ in range(200):
+            dict_obj = {'a': dict_obj}
+        with pytest.raises(bencode.BTFailure):
+            bencode.bencode(dict_obj)
