@@ -25,11 +25,9 @@ setup_translation()
 
 
 @pytest.mark.gtkui
+@pytest.mark.skipif(not libs_available, reason='GTKUI dependencies not available')
 class TestFilesTab(BaseTestCase):
     def set_up(self):
-        if libs_available is False:
-            pytest.skip('GTKUI dependencies not available')
-
         ConfigManager('gtk3ui.conf', defaults=DEFAULT_PREFS)
         self.mainwindow = MainWindow()
         self.filestab = FilesTab()

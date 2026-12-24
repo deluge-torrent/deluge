@@ -133,7 +133,7 @@ Deluge.Formatters = (function () {
          */
         timeRemaining: function (time) {
             if (time <= 0) {
-                return '&infin;';
+                return '\u221e';
             }
             time = time.toFixed(0);
             if (time < 60) {

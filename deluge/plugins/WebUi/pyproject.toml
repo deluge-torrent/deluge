@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "WebUi"
+version = "0.2"
+description = "Allows starting the web interface within the daemon."
+license = "GPL-3.0-or-later"
+authors = [{ name = "Damien Churchill", email = "damoxc@gmail.com" }]
+
+[project.urls]
+Homepage = "http://deluge-torrent.org"
+
+[project.entry-points."deluge.plugin.core"]
+WebUi = "deluge_webui:CorePlugin"
+
+[project.entry-points."deluge.plugin.gtk3ui"]
+WebUi = "deluge_webui:GtkUIPlugin"
+
+[tool.setuptools.packages.find]
+include = ["deluge_webui", "deluge_webui.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+deluge_webui = ["data/*"]
