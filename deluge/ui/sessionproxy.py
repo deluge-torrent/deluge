@@ -40,6 +40,14 @@ class SessionProxy(component.Component):
         # Holds the time of the last key update.. {torrent_id: {key1, time, ...}, ...}
         self.cache_times = {}
 
+        # Tracks removal sequence numbers so in-flight responses don't resurrect removed torrents
+        self._removal_seq = 0
+        self._removed_torrents = {}
+
+        # Tracks keys confirmed unavailable on the daemon (key -> timestamp) to avoid repeated fallbacks
+        self._unavailable_keys = {}
+        self._unavailable_key_ttl = 60.0
+
     def start(self):
         client.register_event_handler(
             'TorrentStateChangedEvent', self.on_torrent_state_changed
@@ -51,7 +59,7 @@ class SessionProxy(component.Component):
             for torrent_id in torrent_ids:
                 # Let's at least store the torrent ids with empty statuses
                 # so that upcoming queries or status updates don't throw errors.
-                self.torrents.setdefault(torrent_id, [time(), {}])
+                self.torrents.setdefault(torrent_id, [time() - self.cache_time - 1, {}])
                 self.cache_times.setdefault(torrent_id, {})
             return torrent_ids
 
@@ -64,6 +72,10 @@ class SessionProxy(component.Component):
         client.deregister_event_handler('TorrentRemovedEvent', self.on_torrent_removed)
         client.deregister_event_handler('TorrentAddedEvent', self.on_torrent_added)
         self.torrents = {}
+        self.cache_times = {}
+        self._removal_seq = 0
+        self._removed_torrents = {}
+        self._unavailable_keys = {}
 
     def create_status_dict(self, torrent_ids, keys):
         """
@@ -80,38 +92,32 @@ class SessionProxy(component.Component):
         """
         sd = {}
         keys = set(keys)
-        keys_len = (
-            -1
-        )  # The number of keys for the current cache (not the len of keys_diff_cached)
-        keys_diff_cached = []
 
         for torrent_id in torrent_ids:
             try:
+                cached = self.torrents[torrent_id][1]
                 if keys:
-                    sd[torrent_id] = self.torrents[torrent_id][1].copy()
-
-                    # Have to remove the keys that weren't requested
-                    if len(sd[torrent_id]) == keys_len:
-                        # If the number of keys are equal they are the same keys
-                        # so we use the cached diff of the keys we need to remove
-                        keys_to_remove = keys_diff_cached
-                    else:
-                        # Not the same keys so create a new diff
-                        keys_to_remove = set(sd[torrent_id]) - keys
-                        # Update the cached diff
-                        keys_diff_cached = keys_to_remove
-                        keys_len = len(sd[torrent_id])
-
-                    # Usually there are no keys to remove, so it's cheaper with
-                    # this if-test than a for-loop with no iterations.
-                    if keys_to_remove:
-                        for k in keys_to_remove:
-                            del sd[torrent_id][k]
+                    sd[torrent_id] = {k: cached[k] for k in keys if k in cached}
                 else:
-                    sd[torrent_id] = dict(self.torrents[torrent_id][1])
+                    sd[torrent_id] = dict(cached)
             except KeyError:
                 continue
         return sd
+
+    def _find_missing_keys(self, torrent_id, keys, now):
+        """Return requested keys absent from cache that are not known unavailable."""
+        cached = self.torrents[torrent_id][1]
+        missing = []
+        for k in keys:
+            if k not in cached:
+                if (
+                    k in self._unavailable_keys
+                    and now - self._unavailable_keys[k] < self._unavailable_key_ttl
+                ):
+                    self.cache_times[torrent_id][k] = now
+                else:
+                    missing.append(k)
+        return missing
 
     def get_torrent_status(self, torrent_id, keys):
         """
@@ -126,19 +132,18 @@ class SessionProxy(component.Component):
         :rtype: dict
 
         """
+        req_seq = self._removal_seq
         if torrent_id in self.torrents:
             # Keep track of keys we need to request from the core
             keys_to_get = []
             if not keys:
                 keys = list(self.torrents[torrent_id][1])
 
+            t_now = time()
             for key in keys:
-                if (
-                    time() - self.cache_times[torrent_id].get(key, 0.0)
-                    > self.cache_time
-                ):
+                if t_now - self.cache_times[torrent_id].get(key, 0.0) > self.cache_time:
                     keys_to_get.append(key)
-            if not keys_to_get:
+            if not keys_to_get and (keys or self.torrents[torrent_id][1]):
                 return succeed(self.create_status_dict([torrent_id], keys)[torrent_id])
             else:
                 d = client.core.get_torrent_status(torrent_id, keys_to_get, True)
@@ -148,8 +153,35 @@ class SessionProxy(component.Component):
                     try:
                         self.torrents[torrent_id][0] = t
                         self.torrents[torrent_id][1].update(result)
+                        cached = self.torrents[torrent_id][1]
+                        for k in result:
+                            self.cache_times[torrent_id][k] = t
+                            self._unavailable_keys.pop(k, None)
                         for key in keys_to_get:
-                            self.cache_times[torrent_id][key] = t
+                            if key in cached:
+                                self.cache_times[torrent_id][key] = t
+                        missing_keys = self._find_missing_keys(torrent_id, keys, t)
+                        if missing_keys:
+
+                            def on_missing(missing_result):
+                                t2 = time()
+                                if torrent_id in self.torrents:
+                                    self.torrents[torrent_id][0] = t2
+                                    self.torrents[torrent_id][1].update(missing_result)
+                                    for k in missing_keys:
+                                        self.cache_times[torrent_id][k] = t2
+                                        if k in missing_result:
+                                            self._unavailable_keys.pop(k, None)
+                                        elif missing_result:
+                                            self._unavailable_keys[k] = t2
+                                    return self.create_status_dict([torrent_id], keys)[
+                                        torrent_id
+                                    ]
+                                return {}
+
+                            return client.core.get_torrent_status(
+                                torrent_id, missing_keys, False
+                            ).addCallback(on_missing)
                         return self.create_status_dict([torrent_id], keys)[torrent_id]
                     except KeyError:
                         log.debug(
@@ -162,12 +194,45 @@ class SessionProxy(component.Component):
             d = client.core.get_torrent_status(torrent_id, keys, True)
 
             def on_status(result):
+                if self._removed_torrents.get(torrent_id, -1) > req_seq:
+                    return {}
                 if result:
                     t = time()
-                    self.torrents[torrent_id] = (t, result)
-                    self.cache_times[torrent_id] = {}
+                    self.torrents.setdefault(torrent_id, [t, {}])
+                    self.cache_times.setdefault(torrent_id, {})
+                    self.torrents[torrent_id][0] = t
+                    self.torrents[torrent_id][1].update(result)
                     for key in result:
                         self.cache_times[torrent_id][key] = t
+                        self._unavailable_keys.pop(key, None)
+
+                if keys and torrent_id in self.torrents:
+                    t = time()
+                    missing_keys = self._find_missing_keys(torrent_id, keys, t)
+                    if missing_keys:
+
+                        def on_missing(missing_result):
+                            if self._removed_torrents.get(torrent_id, -1) > req_seq:
+                                return {}
+                            if torrent_id in self.torrents:
+                                t2 = time()
+                                self.torrents[torrent_id][0] = t2
+                                self.torrents[torrent_id][1].update(missing_result)
+                                for k in missing_keys:
+                                    self.cache_times[torrent_id][k] = t2
+                                    if k in missing_result:
+                                        self._unavailable_keys.pop(k, None)
+                                    elif missing_result:
+                                        self._unavailable_keys[k] = t2
+                                return self.create_status_dict([torrent_id], keys)[
+                                    torrent_id
+                                ]
+                            return {}
+
+                        return client.core.get_torrent_status(
+                            torrent_id, missing_keys, False
+                        ).addCallback(on_missing)
+                    return self.create_status_dict([torrent_id], keys)[torrent_id]
 
                 return result
 
@@ -191,23 +256,67 @@ class SessionProxy(component.Component):
 
         """
 
+        req_seq = self._removal_seq
+
         # Helper functions and callbacks ---------------------------------------
         def on_status(result, torrent_ids, keys):
             # Update the internal torrent status dict with the update values
             t = time()
             for key, value in result.items():
-                try:
-                    self.torrents[key][0] = t
-                    self.torrents[key][1].update(value)
-                    for k in value:
-                        self.cache_times[key][k] = t
-                except KeyError:
-                    # The torrent was removed
-                    continue
+                if key not in self.torrents:
+                    if self._removed_torrents.get(key, -1) > req_seq:
+                        # The torrent was removed while the request was in flight
+                        continue
+                    self.torrents[key] = [t, {}]
+                    self.cache_times[key] = {}
+                self.torrents[key][0] = t
+                self.torrents[key][1].update(value)
+                for k in value:
+                    self.cache_times[key][k] = t
+                    self._unavailable_keys.pop(k, None)
+                if keys:
+                    cached = self.torrents[key][1]
+                    for k in keys:
+                        if k in cached:
+                            self.cache_times[key][k] = t
 
             # Create the status dict
             if not torrent_ids:
                 torrent_ids = list(result)
+
+            if keys:
+                missing_tids = []
+                missing_keys = set()
+                for tid in torrent_ids:
+                    if tid in self.torrents:
+                        tid_missing = self._find_missing_keys(tid, keys, t)
+                        if tid_missing:
+                            missing_tids.append(tid)
+                            missing_keys.update(tid_missing)
+
+                if missing_tids:
+                    missing_keys_list = list(missing_keys)
+
+                    def on_missing(missing_result):
+                        t2 = time()
+                        returned_keys = set()
+                        for tid, value in missing_result.items():
+                            if tid in self.torrents:
+                                self.torrents[tid][0] = t2
+                                self.torrents[tid][1].update(value)
+                                for k in missing_keys_list:
+                                    self.cache_times[tid][k] = t2
+                                returned_keys.update(value)
+                        for k in missing_keys_list:
+                            if k in returned_keys:
+                                self._unavailable_keys.pop(k, None)
+                            elif missing_result:
+                                self._unavailable_keys[k] = t2
+                        return self.create_status_dict(torrent_ids, keys)
+
+                    return client.core.get_torrents_status(
+                        {'id': missing_tids}, missing_keys_list, False
+                    ).addCallback(on_missing)
 
             return self.create_status_dict(torrent_ids, keys)
 
@@ -261,22 +370,32 @@ class SessionProxy(component.Component):
 
     def on_torrent_state_changed(self, torrent_id, state):
         if torrent_id in self.torrents:
-            self.torrents[torrent_id][1].setdefault('state', state)
-            self.cache_times.setdefault(torrent_id, {}).update(state=time())
+            self.cache_times.setdefault(torrent_id, {})['state'] = 0.0
 
     def on_torrent_added(self, torrent_id, from_state):
-        self.torrents[torrent_id] = [time() - self.cache_time - 1, {}]
-        self.cache_times[torrent_id] = {}
+        self._removed_torrents.pop(torrent_id, None)
+        self.torrents.setdefault(torrent_id, [time() - self.cache_time - 1, {}])
+        self.cache_times.setdefault(torrent_id, {})
 
         def on_status(status):
-            self.torrents[torrent_id][1].update(status)
-            t = time()
-            for key in status:
-                self.cache_times[torrent_id][key] = t
+            if torrent_id in self.torrents:
+                t = time()
+                self.torrents[torrent_id][0] = t
+                self.torrents[torrent_id][1].update(status)
+                for key in status:
+                    self.cache_times[torrent_id][key] = t
+                    self._unavailable_keys.pop(key, None)
 
-        client.core.get_torrent_status(torrent_id, []).addCallback(on_status)
+        client.core.get_torrent_status(torrent_id, [], True).addCallback(on_status)
 
     def on_torrent_removed(self, torrent_id):
+        self._removal_seq += 1
+        self._removed_torrents[torrent_id] = self._removal_seq
+        if len(self._removed_torrents) > 100:
+            cutoff = self._removal_seq - 100
+            self._removed_torrents = {
+                tid: seq for tid, seq in self._removed_torrents.items() if seq > cutoff
+            }
         if torrent_id in self.torrents:
             del self.torrents[torrent_id]
             del self.cache_times[torrent_id]

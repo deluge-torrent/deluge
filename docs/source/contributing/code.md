@@ -61,11 +61,6 @@ which is adhered to with [ruff].
 
       pre-commit run --all-files
 
-- Optionally [Pylint]:
-
-      pylint deluge
-      pylint deluge/plugins/\*/deluge/
-
 - Installing the [pre-commit] application can aid in identifying issues
   while creating git commits.
 
@@ -122,6 +117,5 @@ Verify that the documentation parses correctly with:
 
 [pre-commit]: http://pre-commit.com/
 [ruff]: https://docs.astral.sh/ruff/
-[pylint]: http://www.pylint.org/
 [gtk3 unicode]: http://python-gtk-3-tutorial.readthedocs.org/en/latest/unicode.html
 [napoleon sections]: http://www.sphinx-doc.org/en/master/usage/extensions/napoleon.html#docstring-sections
