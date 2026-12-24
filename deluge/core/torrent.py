@@ -865,9 +865,11 @@ class Torrent:
                 country = component.get('Core').geoip_instance.country_code_by_addr(
                     peer.ip[0]
                 )
-            except Exception as e:
-                # Only ignore the IPv6 database error
-                if "supports IPv4 addresses, not IPv6" in str(e):
+            except AttributeError:
+                country = ''
+            except Exception as ex:
+                # Only ignore the IPv6 database error on IPv4-only GeoIP DBs
+                if 'supports IPv4 addresses, not IPv6' in str(ex):
                     country = ''
                 else:
                     raise

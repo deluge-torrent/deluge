@@ -794,14 +794,13 @@ class Core(component.Component):
             torrent_keys, diff, update=update, all_keys=all_keys
         )
 
-        # Only ask plugins if the torrent still exists
-        if status and (plugin_keys or all_keys):
+        # Ask the plugin manager to fill in the plugin keys
+        if plugin_keys or all_keys:
             plugin_status = self.pluginmanager.get_status(torrent_id, plugin_keys)
             if plugin_status:
                 status.update(plugin_status)
 
         return status
-
 
     @export
     def get_torrent_status(
