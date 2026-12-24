@@ -19,21 +19,18 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.10"
-          cache: "pip"
-          cache-dependency-path: "requirements*.txt"
-
       - name: Install uv
         uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
+          python-version: "3.10"
 
       - name: Install dependencies
-        run: sudo apt-get install enchant-2
+        run: |
+          sudo apt-get install enchant-2
+          uv sync --locked --no-default-groups --group docs
 
-      - name: Build docs with tox
-        env:
-          TOX_ENV: docs
-        run: uvx tox -e $TOX_ENV
+      - name: Build docs
+        run: |
+          uv run sphinx-build -v -j auto -E -b html -d docs/build/doctrees docs/source docs/build/html
+          uv run sphinx-build -v -j auto -b spelling -d docs/build/doctrees docs/source docs/build/spelling

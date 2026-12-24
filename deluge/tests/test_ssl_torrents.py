@@ -4,14 +4,14 @@
 # See LICENSE for more details.
 #
 import datetime
-import time
 
 from cryptography import x509
-from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
+from twisted.internet import reactor, task
 
+from deluge._libtorrent import lt
 from deluge.common import create_localclient_account
 from deluge.config import Config
 from deluge.conftest import BaseTestCase
@@ -20,9 +20,8 @@ from deluge.ui.client import Client
 
 
 def generate_x509_cert(common_name, san_list=None):
-    private_key = rsa.generate_private_key(
-        public_exponent=65537, key_size=2048, backend=default_backend()
-    )
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = datetime.datetime.now(datetime.timezone.utc)
     builder = (
         x509.CertificateBuilder()
         .subject_name(
@@ -32,8 +31,8 @@ def generate_x509_cert(common_name, san_list=None):
                 ]
             )
         )
-        .not_valid_before(datetime.datetime.utcnow() - datetime.timedelta(days=1))
-        .not_valid_after(datetime.datetime.utcnow() + datetime.timedelta(days=90))
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=90))
         .serial_number(x509.random_serial_number())
         .public_key(private_key.public_key())
     )
@@ -67,7 +66,6 @@ def x509_ca():
     certificate = builder.sign(
         private_key=private_key,
         algorithm=hashes.SHA256(),
-        backend=default_backend(),
     )
     return certificate, private_key
 
@@ -78,9 +76,7 @@ def x509_peer_certificate_pem(torrent_name, ca_cert, ca_key):
         san_list=[torrent_name],
     )
     builder = builder.issuer_name(ca_cert.issuer)
-    certificate = builder.sign(
-        private_key=ca_key, algorithm=hashes.SHA256(), backend=default_backend()
-    )
+    certificate = builder.sign(private_key=ca_key, algorithm=hashes.SHA256())
 
     certificate_pem = certificate.public_bytes(
         encoding=serialization.Encoding.PEM
@@ -128,6 +124,15 @@ async def _create_daemon_and_client(daemon_factory, config_dir):
     # Open SSL port and set the certificate location in Deluge configuration
     config = Config('core.conf', config_dir=config_dir)
     config.set_item('ssl_torrents', True)
+    config.set_item('listen_interface', '127.0.0.1')
+    if hasattr(lt.session, 'ssl_listen_port'):
+        # Ask the OS directly for free ephemeral ports to avoid Windows excluded
+        # port ranges (WSAEACCES), which listen_system_port_fallback won't retry.
+        config.set_item('random_port', False)
+        config.set_item('listen_ports', [0, 0])
+        config.set_item('ssl_listen_ports', [0, 0])
+    else:
+        config.set_item('listen_use_sys_port', True)
     config.save()
 
     # Pre-create the authentication credentials
@@ -189,28 +194,51 @@ class TestSslTorrents(BaseTestCase):
             )
 
         # Connect the two peers directly, without tracker
-        seeder_port = await seeder.core.get_ssl_listen_port()
+        seeder_port = 0
+        for _ in range(50):
+            seeder_port = await seeder.core.get_ssl_listen_port()
+            if seeder_port != 0:
+                break
+            await task.deferLater(reactor, 0.1, lambda: None)
         if seeder_port < 0:
             seeder_conf = await seeder.core.get_config()
             seeder_port = seeder_conf['listen_random_port'] + 1
+        assert seeder_port > 0, f'Seeder failed to bind SSL listen port: {seeder_port}'
+
+        # Wait for the seeder's torrents to finish checking and enter Seeding
+        # before connecting the leecher, otherwise the seeder drops the incoming
+        # SSL connection while the torrent is still Queued/Paused.
+        for _ in range(50):
+            seeder_status = await seeder.core.get_torrents_status(
+                {'id': list(torrent_ids.values())}, ['state']
+            )
+            if all(status['state'] == 'Seeding' for status in seeder_status.values()):
+                break
+            await task.deferLater(reactor, 0.1, lambda: None)
+
         for torrent_id in torrent_ids.values():
             await leecher.core.connect_peer(torrent_id, '127.0.0.1', seeder_port)
 
         # Wait for transfers to be executed
         max_wait_seconds = 10
         all_finished = False
+        status_dict = {}
         while max_wait_seconds > 0:
             status_dict = await leecher.core.get_torrents_status(
-                {'id': list(torrent_ids.values())}, ['is_finished']
+                {'id': list(torrent_ids.values())},
+                ['is_finished', 'state', 'progress', 'num_peers'],
             )
             all_finished = all(status['is_finished'] for status in status_dict.values())
             if all_finished:
                 break
 
-            time.sleep(1)
+            await task.deferLater(reactor, 1, lambda: None)
             max_wait_seconds -= 1
 
-        assert all_finished
+        assert all_finished, (
+            f'SSL torrent transfers did not finish (seeder_port={seeder_port}): '
+            f'{status_dict}'
+        )
 
         # Ensure that certificates are removed on torrent removal
         certificate_location = leecher_config_dir / 'ssl_torrents_certs'
