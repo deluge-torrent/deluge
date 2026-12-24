@@ -93,6 +93,7 @@ async def test_slow_spawn_does_not_block_caller(core, tmp_path, monkeypatch):
         await wait_for(started.is_set)
     finally:
         release.set()
+        join_command_threads()
 
 
 def test_successful_command_logs_nothing(core, tmp_path, caplog):
