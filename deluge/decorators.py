@@ -46,7 +46,7 @@ def _frameinfo(frame):
     """
     filename = frame.f_code.co_filename
     lineno = frame.f_lineno
-    line = linecache.getline(filename, lineno)
+    line = linecache.getline(filename, lineno, frame.f_globals)
     return (frame, filename, lineno, frame.f_code.co_name, [line], 0)
 
 

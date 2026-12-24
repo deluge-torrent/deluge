@@ -90,6 +90,7 @@ class TestOverrides:
                 pass
 
         with pytest.raises(Exception, match='not found'):
+
             class Child(Base):
                 @overrides
                 def nonexistent(self):
@@ -105,6 +106,7 @@ class TestOverrides:
                 pass
 
         with pytest.raises(Exception):
+
             class Child(Base):
                 @overrides(Unrelated)
                 def method(self):
