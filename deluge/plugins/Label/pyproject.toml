@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "Label"
+version = "0.3"
+description = "Allows labels to be assigned to torrents"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+authors = [{ name = "Martijn Voncken", email = "mvoncken@gmail.com" }]
+
+[project.urls]
+Homepage = "http://deluge-torrent.org"
+
+[project.entry-points."deluge.plugin.core"]
+Label = "deluge_label:CorePlugin"
+
+[project.entry-points."deluge.plugin.gtk3ui"]
+Label = "deluge_label:GtkUIPlugin"
+
+[project.entry-points."deluge.plugin.web"]
+Label = "deluge_label:WebUIPlugin"
+
+[tool.setuptools.packages.find]
+include = ["deluge_label", "deluge_label.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+deluge_label = ["data/*"]

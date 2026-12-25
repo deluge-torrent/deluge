@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "Extractor"
+version = "0.7"
+description = "Extract files upon torrent completion"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+authors = [{ name = "Andrew Resch", email = "andrewresch@gmail.com" }]
+
+[project.urls]
+Homepage = "http://deluge-torrent.org"
+
+[project.entry-points."deluge.plugin.core"]
+Extractor = "deluge_extractor:CorePlugin"
+
+[project.entry-points."deluge.plugin.gtk3ui"]
+Extractor = "deluge_extractor:GtkUIPlugin"
+
+[project.entry-points."deluge.plugin.web"]
+Extractor = "deluge_extractor:WebUIPlugin"
+
+[tool.setuptools.packages.find]
+include = ["deluge_extractor", "deluge_extractor.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+deluge_extractor = ["data/*"]

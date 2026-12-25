@@ -6,7 +6,6 @@
 # See LICENSE for more details.
 #
 
-# pylint: disable=super-on-old-class
 
 from collections import namedtuple
 

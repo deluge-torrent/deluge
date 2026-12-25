@@ -10,6 +10,14 @@ from twisted.internet import defer
 from deluge.common import fsize, fspeed
 from deluge.ui.client import client
 
+# Allow running other tests without GTKUI dependencies available
+try:
+    from deluge_stats import graph, gtkui
+except (ImportError, ValueError):
+    libs_available = False
+else:
+    libs_available = True
+
 
 def print_totals(totals):
     for name, value in totals.items():
@@ -57,6 +65,7 @@ class TestStatsPlugin:
         # print_totals(totals)
 
     @pytest.mark.gtkui
+    @pytest.mark.skipif(not libs_available, reason='GTKUI dependencies not available')
     @defer.inlineCallbacks
     def test_write(self, tmp_path):
         """
@@ -64,9 +73,6 @@ class TestStatsPlugin:
 
         Not strictly a unit test, but tests if calls do not fail...
         """
-        # ruff: noqa: I001
-        from deluge_stats import graph, gtkui
-
         from deluge.configmanager import ConfigManager
         from deluge.ui.gtk3.gtkui import DEFAULT_PREFS
         from deluge.ui.gtk3.mainwindow import MainWindow
@@ -92,6 +98,14 @@ class TestStatsPlugin:
 
         stats_gtkui = gtkui.GtkUI('test_stats')
         stats_gtkui.enable()
+        show_legend = stats_gtkui.builder.get_object('show_legend_checkbutton')
+        assert show_legend.get_active()
+        assert stats_gtkui.graphs_tab.graph.show_legend
+
+        show_legend.set_active(False)
+        stats_gtkui.on_apply_prefs()
+        assert not stats_gtkui.graphs_tab.graph.show_legend
+
         yield stats_gtkui.graphs_tab.update()
 
         g = stats_gtkui.graphs_tab.graph
