@@ -177,10 +177,8 @@ class Core(component.Component):
                         # if is_interface is true and doesnt match what a GUID would look like
                         # It is a nice name find what GUID belongs to the nice name for use in LT
                         if not bool(re.search(regex, str(listen_interface))):
-                            listen_interface = (
-                                deluge.common.resolve_win_interface_name(
-                                    listen_interface
-                                )
+                            listen_interface = deluge.common.resolve_win_interface_name(
+                                listen_interface
                             )
                 self.config['listen_interface'] = listen_interface
             else:
