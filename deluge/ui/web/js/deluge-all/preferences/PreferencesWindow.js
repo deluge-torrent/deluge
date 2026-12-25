@@ -190,7 +190,19 @@ Deluge.preferences.PreferencesWindow = Ext.extend(Ext.Window, {
 
     // private
     onGotConfig: function (config) {
-        this.getOptionsManager().set(config);
+        var optMan = this.getOptionsManager();
+        optMan.set(config);
+
+        // Disable the fields for options an older daemon does not support. Only
+        // enable the ones disabled here, as others can depend on another option.
+        for (var option in optMan.binds) {
+            var unsupported = !(option in config);
+            Ext.each(optMan.binds[option], function (field) {
+                if (unsupported == !!field.unsupported) return;
+                field.unsupported = unsupported;
+                field.setDisabled(unsupported);
+            });
+        }
     },
 
     // private

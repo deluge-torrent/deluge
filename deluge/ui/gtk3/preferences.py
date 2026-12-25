@@ -942,6 +942,9 @@ class Preferences(component.Component):
             # Only do this if we're connected to a daemon
             config_to_set = {}
             for key in new_core_config:
+                # Older daemons do not have all the keys
+                if key not in self.core_config:
+                    continue
                 # The values do not match so this needs to be updated
                 if self.core_config[key] != new_core_config[key]:
                     config_to_set[key] = new_core_config[key]

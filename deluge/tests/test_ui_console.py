@@ -146,6 +146,13 @@ class TestUIConsolePreferences:
         assert self.apply_prefs({'listen_interface': '127.', 'dht': False})
         self.client.core.set_config.assert_called_once_with({'dht': False})
 
+    def test_apply_unsupported_key(self):
+        """Ensure a key the daemon does not have is not sent and others are applied."""
+        assert self.apply_prefs({'announce_to_all_tiers': False, 'dht': False})
+
+        self.client.core.set_config.assert_called_once_with({'dht': False})
+        assert self.prefs.core_config == {'listen_interface': '', 'dht': False}
+
     @pytest.mark.parametrize('is_active', [True, False])
     def test_apply_interface_rejected_by_daemon(self, is_active):
         self.consoleui.is_active_mode.return_value = is_active

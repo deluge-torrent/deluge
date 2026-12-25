@@ -40,6 +40,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 
 - Fix passwords being ignored in dialogs such as Tray Password and Connection Manager.
 - Fix preferences unsupported by an older daemon. They are now disabled.
+- Fix preferences not saving when connected to an older daemon.
 - Fix UI freeze on Wayland when opening the path chooser completion or stored paths popups. (#531)
 - Fix thin client checking interfaces on the local machine instead of the daemon's. (#3540)
 
@@ -47,6 +48,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 
 - Fix daemon connections leaking on reconnect, which could stall the daemon. (#534)
 - Fix no error being shown for an invalid interface in preferences. (#3540)
+- Fix preferences unsupported by an older daemon. They are now disabled.
 
 ### Console UI
 
