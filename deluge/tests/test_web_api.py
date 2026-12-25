@@ -17,6 +17,11 @@ from twisted.web.http_headers import Headers
 from twisted.web.static import File
 
 import deluge.component as component
+from deluge.ui.web.json_api import (
+    GRID_STATE_EXPIRY,
+    MAX_GRID_STATES_PER_SESSION,
+    WebApi,
+)
 
 from . import common
 from .common_web import WebServerTestBase
@@ -34,7 +39,7 @@ class TestWebAPI(WebServerTestBase):
         d = self.deluge_web.web_api.connect(self.host_id)
 
         def on_connect(result):
-            assert type(result) == tuple
+            assert isinstance(result, tuple)
             assert len(result) > 0
             return result
 
@@ -78,27 +83,28 @@ class TestWebAPI(WebServerTestBase):
 
     @defer.inlineCallbacks
     def get_host_status(self):
-        host = list(self.deluge_web.web_api._get_host(self.host_id))
+        host = list(self.deluge_web.web_api.hostlist.get_host_info(self.host_id))
         host[3] = 'Online'
         host[4] = '2.0.0.dev562'
         status = yield self.deluge_web.web_api.get_host_status(self.host_id)
         assert status == tuple(status)
 
-    def test_get_host(self):
-        assert not self.deluge_web.web_api._get_host('invalid_id')
-        conn = list(self.deluge_web.web_api.hostlist.get_hosts_info()[0])
-        assert self.deluge_web.web_api._get_host(conn[0]) == conn[0:4]
+    def test_get_hosts(self):
+        hosts = self.deluge_web.web_api.hostlist.get_hosts_info()
+        assert self.deluge_web.web_api.get_hosts() == hosts
 
     def test_add_host(self):
         conn = ['abcdef', '10.0.0.1', 0, 'user123', 'pass123']
-        assert not self.deluge_web.web_api._get_host(conn[0])
+        assert not self.deluge_web.web_api.hostlist.get_host_info(conn[0])
         # Add valid host
         result, host_id = self.deluge_web.web_api.add_host(
             conn[1], conn[2], conn[3], conn[4]
         )
         assert result
         conn[0] = host_id
-        assert self.deluge_web.web_api._get_host(conn[0]) == conn[0:4]
+        assert (
+            list(self.deluge_web.web_api.hostlist.get_host_info(conn[0])) == conn[0:4]
+        )
 
         # Add already existing host
         ret = self.deluge_web.web_api.add_host(conn[1], conn[2], conn[3], conn[4])
@@ -112,10 +118,10 @@ class TestWebAPI(WebServerTestBase):
     def test_remove_host(self):
         conn = ['connection_id', '', 0, '', '']
         self.deluge_web.web_api.hostlist.config['hosts'].append(conn)
-        assert self.deluge_web.web_api._get_host(conn[0]) == conn[0:4]
+        assert self.deluge_web.web_api.hostlist.get_host_info(conn[0]) == conn[0:4]
         # Remove valid host
         assert self.deluge_web.web_api.remove_host(conn[0])
-        assert not self.deluge_web.web_api._get_host(conn[0])
+        assert not self.deluge_web.web_api.hostlist.get_host_info(conn[0])
         # Remove non-existing host
         assert not self.deluge_web.web_api.remove_host(conn[0])
 
@@ -200,3 +206,123 @@ class TestWebAPI(WebServerTestBase):
             FileBodyProducer(BytesIO(bad_body)),
         )
         yield d
+
+
+class TestGridDiff:
+    """update_ui's per-session diffing.
+
+    _diff_against_grid_state touches nothing but self.grid_state, so it is
+    exercised directly rather than through the web server fixture.
+    """
+
+    def setup_method(self):
+        self.api = WebApi.__new__(WebApi)
+        self.api.grid_state = {}
+
+    def diff(self, torrents, keys=None, filters=None, session='s1', client_id=None):
+        return self.api._diff_against_grid_state(
+            session,
+            keys or ['name'],
+            filters if filters is not None else {},
+            torrents,
+            client_id=client_id,
+        )
+
+    def test_without_a_baseline_returns_everything(self):
+        torrents = {'a': {'name': 'one'}}
+        sent, removed = self.diff(torrents)
+        # update_ui tells a diff from a full status by identity, so this must
+        # be the dict it was handed and not a copy of it.
+        assert sent is torrents
+        assert removed == []
+
+    def test_drops_unchanged_torrents(self):
+        self.diff({'a': {'name': 'one'}, 'b': {'name': 'two'}})
+        sent, removed = self.diff({'a': {'name': 'one'}, 'b': {'name': 'two'}})
+        assert sent == {}
+        assert removed == []
+
+    def test_sends_only_changed_fields(self):
+        keys = ['name', 'progress']
+        self.diff({'a': {'name': 'one', 'progress': 1}}, keys=keys)
+        sent, removed = self.diff({'a': {'name': 'one', 'progress': 2}}, keys=keys)
+        assert sent == {'a': {'progress': 2}}
+        assert removed == []
+
+    def test_sends_a_full_status_for_a_torrent_the_client_has_not_seen(self):
+        self.diff({'a': {'name': 'one'}})
+        sent, removed = self.diff({'a': {'name': 'one'}, 'b': {'name': 'two'}})
+        assert sent == {'b': {'name': 'two'}}
+        assert removed == []
+
+    def test_reports_torrents_that_went_away(self):
+        self.diff({'a': {'name': 'one'}, 'b': {'name': 'two'}})
+        sent, removed = self.diff({'a': {'name': 'one'}})
+        assert sent == {}
+        assert removed == ['b']
+
+    def test_a_key_appearing_counts_as_a_change(self):
+        self.diff({'a': {'name': 'one'}})
+        sent, removed = self.diff({'a': {'name': 'one', 'progress': 1}})
+        assert sent == {'a': {'progress': 1}}
+
+    def test_restarts_when_the_requested_keys_change(self):
+        self.diff({'a': {'name': 'one'}}, keys=['name'])
+        torrents = {'a': {'name': 'one', 'progress': 1}}
+        sent, removed = self.diff(torrents, keys=['name', 'progress'])
+        assert sent is torrents
+        assert removed == []
+
+    def test_restarts_when_the_filters_change(self):
+        self.diff({'a': {'name': 'one'}})
+        torrents = {'a': {'name': 'one'}}
+        sent, removed = self.diff(torrents, filters={'state': ['Seeding']})
+        assert sent is torrents
+        assert removed == []
+
+    def test_keeps_a_baseline_per_session(self):
+        self.diff({'a': {'name': 'one'}}, session='s1')
+        torrents = {'a': {'name': 'one'}}
+        sent, removed = self.diff(torrents, session='s2')
+        assert sent is torrents
+        assert removed == []
+
+    def test_forgets_a_session_that_stopped_polling(self):
+        self.diff({'a': {'name': 'one'}})
+        self.api.grid_state[('s1', None)]['time'] -= GRID_STATE_EXPIRY + 1
+        torrents = {'a': {'name': 'one'}}
+        sent, _ = self.diff(torrents)
+        assert sent is torrents
+        assert list(self.api.grid_state) == [('s1', None)]
+
+    def test_keeps_a_baseline_per_tab_in_same_session(self):
+        self.diff(
+            {'a': {'name': 'one', 'progress': 1}},
+            keys=['name', 'progress'],
+            client_id='tab1',
+        )
+        torrents = {'a': {'name': 'one', 'progress': 2}}
+        sent_tab2, removed_tab2 = self.diff(
+            torrents, keys=['name', 'progress'], client_id='tab2'
+        )
+        assert sent_tab2 is torrents
+        assert removed_tab2 == []
+        # Tab 1 still sees the change from its own baseline (1 -> 2).
+        sent_tab1, removed_tab1 = self.diff(
+            {'a': {'name': 'one', 'progress': 2}},
+            keys=['name', 'progress'],
+            client_id='tab1',
+        )
+        assert sent_tab1 == {'a': {'progress': 2}}
+        assert removed_tab1 == []
+
+    def test_caps_baselines_per_session(self):
+        import time
+
+        base = time.time() - 100
+        for i in range(MAX_GRID_STATES_PER_SESSION + 2):
+            self.diff({'a': {'name': 'one'}}, client_id=f'tab{i}')
+            self.api.grid_state[('s1', f'tab{i}')]['time'] = base + i
+        assert len(self.api.grid_state) == MAX_GRID_STATES_PER_SESSION
+        assert ('s1', 'tab0') not in self.api.grid_state
+        assert ('s1', 'tab1') not in self.api.grid_state

@@ -110,6 +110,11 @@ deluge.ui = {
         this.update = this.update.createDelegate(this);
         this.checkConnection = this.checkConnection.createDelegate(this);
 
+        // Per-tab id so multiple tabs sharing the same session cookie keep
+        // independent diff baselines on the server.
+        this.clientId =
+            Math.random().toString(36).slice(2) + Date.now().toString(36);
+        this.needsResync = false;
         this.originalTitle = document.title;
     },
 
@@ -126,28 +131,49 @@ deluge.ui = {
         this.oldFilters = this.filters;
         this.filters = filters;
 
-        deluge.client.web.update_ui(Deluge.Keys.Grid, filters, {
-            success: this.onUpdate,
-            failure: this.onUpdateError,
-            scope: this,
-        });
+        // A response the browser never applied still counts as sent on the
+        // server, so resync after any error rather than diffing onto a grid
+        // that may have missed an update.
+        deluge.client.web.update_ui(
+            Deluge.Keys.Grid,
+            filters,
+            !this.needsResync,
+            this.clientId,
+            {
+                success: this.onUpdate,
+                failure: this.onUpdateError,
+                scope: this,
+            }
+        );
+        this.needsResync = false;
         deluge.details.update();
     },
 
-    onConnectionError: function (error) {},
+    onConnectionError: function (error) {
+        if (this.checking) {
+            clearTimeout(this.checking);
+        }
+        this.checking = setTimeout(this.checkConnection, 2000);
+    },
 
     onConnectionSuccess: function (result) {
+        if (this.checking) {
+            clearTimeout(this.checking);
+            this.checking = undefined;
+        }
+        this.running = setTimeout(this.update, 2000);
+        this.update();
         deluge.statusbar.setStatus({
             iconCls: 'x-deluge-statusbar icon-ok',
             text: _('Connection restored'),
         });
-        clearInterval(this.checking);
         if (!result) {
             deluge.connectionManager.show();
         }
     },
 
     onUpdateError: function (error) {
+        this.needsResync = true;
         if (this.errorCount == 2) {
             Ext.MessageBox.show({
                 title: _('Lost Connection'),
@@ -159,9 +185,13 @@ deluge.ui = {
             deluge.statusbar.setStatus({
                 text: _('Lost connection to webserver'),
             });
-            this.checking = setInterval(this.checkConnection, 2000);
+            this.checking = setTimeout(this.checkConnection, 2000);
         }
         this.errorCount++;
+        if (this.running) {
+            clearTimeout(this.running);
+            this.running = undefined;
+        }
     },
 
     /**
@@ -170,10 +200,15 @@ deluge.ui = {
      * Updates the various components in the interface.
      */
     onUpdate: function (data) {
+        if (this.running) {
+            clearTimeout(this.running);
+            this.running = undefined;
+        }
         if (!data['connected']) {
             deluge.connectionManager.disconnect(true);
             return;
         }
+        this.running = setTimeout(this.update, 2000);
 
         if (deluge.config.show_session_speed) {
             document.title =
@@ -184,10 +219,13 @@ deluge.ui = {
                 ' - ' +
                 this.originalTitle;
         }
-        if (Ext.areObjectsEqual(this.filters, this.oldFilters)) {
-            deluge.torrents.update(data['torrents']);
+        // The server decides whether it could produce a diff; a request for one
+        // still gets a full status when it has no baseline for this session.
+        if (data['diff']) {
+            deluge.torrents.update(data['torrents'], false, data['removed']);
         } else {
-            deluge.torrents.update(data['torrents'], true);
+            var wipe = !Ext.areObjectsEqual(this.filters, this.oldFilters);
+            deluge.torrents.update(data['torrents'], wipe);
         }
         deluge.statusbar.update(data['stats']);
         deluge.sidebar.update(data['filters']);
@@ -201,7 +239,7 @@ deluge.ui = {
      */
     onConnect: function () {
         if (!this.running) {
-            this.running = setInterval(this.update, 2000);
+            this.running = setTimeout(this.update, 2000);
             this.update();
         }
         deluge.client.web.get_plugins({
@@ -215,6 +253,10 @@ deluge.ui = {
      * @private
      */
     onDisconnect: function () {
+        // Every 'disconnect' listener empties its own view, TorrentGrid
+        // included, so the next update has to rebuild the grid rather than
+        // patch it.
+        this.needsResync = true;
         this.stop();
     },
 
@@ -280,8 +322,8 @@ deluge.ui = {
      */
     stop: function () {
         if (this.running) {
-            clearInterval(this.running);
-            this.running = false;
+            clearTimeout(this.running);
+            this.running = undefined;
             deluge.torrents.getStore().removeAll();
         }
     },

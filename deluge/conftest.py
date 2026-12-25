@@ -4,15 +4,17 @@
 # See LICENSE for more details.
 #
 import asyncio
+import socket
 import tempfile
 import warnings
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 import pytest_twisted
 from twisted.internet import reactor
 from twisted.internet.defer import Deferred, maybeDeferred
-from twisted.internet.error import CannotListenError
+from twisted.internet.error import CannotListenError, ProcessTerminated
 from twisted.python.failure import Failure
 
 import deluge.component as _component
@@ -24,11 +26,22 @@ from deluge.ui.client import client as _client
 DEFAULT_LISTEN_PORT = 58900
 
 
+def _get_free_port():
+    """Return an OS-assigned free TCP port on localhost.
+
+    Avoids hardcoded ports in 49152-65535 that can collide with Windows
+    Hyper-V / WinNAT excluded port ranges (WSAEACCES).
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
 @pytest.fixture
 def listen_port(request):
     if request and 'daemon' in request.fixturenames:
         try:
-            return request.getfixturevalue('daemon').listen_port
+            return request.getfixturevalue('daemon').options['listen_port']
         except Exception:
             pass
     return DEFAULT_LISTEN_PORT
@@ -42,15 +55,18 @@ def mock_callback():
     The returned Mock instance will have a `deferred` attribute which will complete when the callback has been called.
     """
 
-    def reset():
+    def reset(timeout=0.5, *args, **kwargs):
         if mock.called:
-            original_reset_mock()
-        deferred = Deferred()
-        deferred.addTimeout(0.5, reactor)
+            original_reset_mock(*args, **kwargs)
+        if mock.deferred:
+            mock.deferred.cancel()
+        deferred = Deferred(canceller=lambda x: deferred.callback(None))
+        deferred.addTimeout(timeout, reactor)
         mock.side_effect = lambda *args, **kw: deferred.callback((args, kw))
         mock.deferred = deferred
 
     mock = Mock()
+    mock.__qualname__ = 'mock'
     original_reset_mock = mock.reset_mock
     mock.reset_mock = reset
     mock.reset_mock()
@@ -64,15 +80,15 @@ def config_dir(tmp_path):
     yield config_dir
 
 
-@pytest_twisted.async_yield_fixture()
+@pytest_twisted.async_yield_fixture
 async def client(request, config_dir, monkeypatch, listen_port):
     # monkeypatch.setattr(
     #     _client, 'connect', functools.partial(_client.connect, port=listen_port)
     # )
-    try:
-        username, password = get_localhost_auth()
-    except Exception:
-        username, password = '', ''
+    username, password = get_localhost_auth()
+    if not (username and password):
+        raise ValueError('No localhost username or password found')
+
     await _client.connect(
         'localhost',
         port=listen_port,
@@ -81,12 +97,57 @@ async def client(request, config_dir, monkeypatch, listen_port):
     )
     yield _client
     if _client.connected():
-        await _client.disconnect()
+        result = _client.disconnect()
+        if asyncio.iscoroutine(result):
+            await result
 
 
 @pytest_twisted.async_yield_fixture
-async def daemon(request, config_dir, tmp_path):
-    listen_port = DEFAULT_LISTEN_PORT
+async def daemon_factory():
+    created_daemons = []
+
+    async def _make_daemon(
+        listen_port=None,
+        logfile=None,
+        custom_script='',
+        config_dir=Path(),
+    ):
+        exception_error = RuntimeError('Failed to start daemon')
+        for _ in range(10):
+            port = _get_free_port() if listen_port is None else listen_port
+            try:
+                d, daemon_proc = common.start_core(
+                    listen_port=port,
+                    logfile=logfile,
+                    timeout=5,
+                    custom_script=custom_script,
+                    print_stdout=True,
+                    print_stderr=True,
+                    config_dir=config_dir,
+                )
+                await d
+                created_daemons.append(daemon_proc)
+                return daemon_proc
+            except CannotListenError as ex:
+                exception_error = ex
+                if listen_port is not None:
+                    listen_port += 1
+            except (KeyboardInterrupt, SystemExit):
+                raise
+        else:
+            raise exception_error
+
+    yield _make_daemon
+
+    for daemon in created_daemons:
+        try:
+            await daemon.kill()
+        except ProcessTerminated:
+            pass
+
+
+@pytest_twisted.async_yield_fixture
+async def daemon(request, config_dir, tmp_path, daemon_factory):
     logfile = tmp_path / 'daemon.log'
 
     if hasattr(request.cls, 'daemon_custom_script'):
@@ -94,31 +155,16 @@ async def daemon(request, config_dir, tmp_path):
     else:
         custom_script = ''
 
-    for dummy in range(10):
-        try:
-            d, daemon = common.start_core(
-                listen_port=listen_port,
-                logfile=logfile,
-                timeout=5,
-                timeout_msg='Timeout!',
-                custom_script=custom_script,
-                print_stdout=True,
-                print_stderr=True,
-                config_directory=config_dir,
-            )
-            await d
-        except CannotListenError as ex:
-            exception_error = ex
-            listen_port += 1
-        except (KeyboardInterrupt, SystemExit):
-            raise
-        else:
-            break
-    else:
-        raise exception_error
-    daemon.listen_port = listen_port
+    daemon = await daemon_factory(
+        logfile=logfile,
+        custom_script=custom_script,
+        config_dir=config_dir,
+    )
     yield daemon
-    await daemon.kill()
+    try:
+        await daemon.kill()
+    except ProcessTerminated:
+        pass
 
 
 @pytest.fixture(autouse=True)
@@ -138,7 +184,7 @@ def common_fixture(config_dir, request, monkeypatch, listen_port):
         request.cls.fail = fail
 
 
-@pytest_twisted.async_yield_fixture(scope='function')
+@pytest_twisted.async_yield_fixture
 async def component():
     """Verify component registry is clean, and clean up after test."""
     if len(_component._ComponentRegistry.components) != 0:
@@ -155,7 +201,7 @@ async def component():
     _component._ComponentRegistry.dependents.clear()
 
 
-@pytest_twisted.async_yield_fixture(scope='function')
+@pytest_twisted.async_yield_fixture
 async def base_fixture(common_fixture, component, request):
     """This fixture is autoused on all tests that subclass BaseTestCase"""
     self = request.instance

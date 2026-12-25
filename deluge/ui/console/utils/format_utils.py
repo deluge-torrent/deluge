@@ -95,10 +95,7 @@ def f_seedrank_dash(seed_rank, seeding_time):
 
 
 def ftotal_sized(first, second):
-    return '{} ({})'.format(
-        deluge.common.fsize(first, shortform=True),
-        deluge.common.fsize(second, shortform=True),
-    )
+    return f'{deluge.common.fsize(first, shortform=True)} ({deluge.common.fsize(second, shortform=True)})'
 
 
 def format_pieces(num, size):

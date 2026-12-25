@@ -17,7 +17,6 @@ import logging
 import os
 import socket
 import time
-from typing import Optional
 from urllib.parse import urlparse
 
 from twisted.internet.defer import Deferred, DeferredList
@@ -78,11 +77,12 @@ def sanitize_filepath(filepath, folder=False):
     return newfilepath
 
 
-def convert_lt_files(files):
-    """Indexes and decodes files from libtorrent get_files().
+def convert_lt_files(files, renamed_files=None):
+    """Indexes and decodes files from libtorrent file_storage.
 
     Args:
         files (file_storage): The libtorrent torrent files.
+        renamed_files (renamed_files, optional): Libtorrent renamed files mapping.
 
     Returns:
         list of dict: The files.
@@ -98,10 +98,12 @@ def convert_lt_files(files):
     """
     filelist = []
     for index in range(files.num_files()):
-        try:
-            file_path = files.file_path(index).decode('utf8')
-        except AttributeError:
-            file_path = files.file_path(index)
+        raw_path = (
+            renamed_files.file_path(files, index)
+            if renamed_files is not None
+            else files.file_path(index)
+        )
+        file_path = decode_bytes(raw_path)
 
         filelist.append(
             {
@@ -236,7 +238,7 @@ class Torrent:
         self.handle = handle
 
         self.magnet = magnet
-        self._status: Optional['lt.torrent_status'] = None
+        self._status: lt.torrent_status | None = None
         self._status_last_update: float = 0.0
 
         self.torrent_info = self.handle.torrent_file()
@@ -410,8 +412,9 @@ class Torrent:
         def get_file_piece(idx, byte_offset):
             return self.torrent_info.map_file(idx, byte_offset, 0).piece
 
-        for idx in range(self.torrent_info.num_files()):
-            file_size = self.torrent_info.files().file_size(idx)
+        files = self._get_file_storage()
+        for idx in range(files.num_files()):
+            file_size = files.file_size(idx)
             two_percent_bytes = int(0.02 * file_size)
             # Get the pieces for the byte offsets
             first_start = get_file_piece(idx, 0)
@@ -624,8 +627,8 @@ class Torrent:
                 TorrentTrackerStatusEvent(self.torrent_id, self.tracker_status)
             )
 
-    def merge_trackers(self, torrent_info):
-        """Merges new trackers in torrent_info into torrent"""
+    def merge_trackers(self, torrent_info, trackers=None):
+        """Merges new trackers into torrent"""
         log.info(
             'Adding any new trackers to torrent (%s) already in session...',
             self.torrent_id,
@@ -636,8 +639,13 @@ class Torrent:
         if torrent_info.priv() or self.get_status(['private'])['private']:
             log.info('Adding trackers aborted: Torrent has private flag set.')
         else:
-            for tracker in torrent_info.trackers():
-                self.handle.add_tracker({'url': tracker.url, 'tier': tracker.tier})
+            if trackers is None:
+                trackers = [
+                    {'url': tracker.url, 'tier': tracker.tier}
+                    for tracker in torrent_info.trackers()
+                ]
+            for tracker in trackers:
+                self.handle.add_tracker(tracker)
             # Update torrent.trackers from libtorrent handle.
             self.set_trackers()
 
@@ -777,6 +785,21 @@ class Torrent:
         else:
             return -1.0
 
+    def _get_file_storage(self, orig=False):
+        """Return libtorrent file_storage (layout() on 2.1+, files()/orig_files() on 2.0)."""
+        if hasattr(self.torrent_info, 'layout'):
+            return self.torrent_info.layout()
+        return self.torrent_info.orig_files() if orig else self.torrent_info.files()
+
+    def _get_renamed_files(self):
+        """Return libtorrent renamed_files mapping if handle is valid, else None."""
+        if not self.handle.is_valid():
+            return None
+        try:
+            return self.handle.get_renamed_files()
+        except RuntimeError:
+            return None
+
     def get_files(self):
         """Get the files this torrent contains.
 
@@ -787,7 +810,9 @@ class Torrent:
         if not self.has_metadata:
             return []
 
-        files = self.torrent_info.files()
+        files = self._get_file_storage()
+        if hasattr(self.torrent_info, 'layout'):
+            return convert_lt_files(files, self._get_renamed_files())
         return convert_lt_files(files)
 
     def get_orig_files(self):
@@ -800,8 +825,7 @@ class Torrent:
         if not self.has_metadata:
             return []
 
-        files = self.torrent_info.orig_files()
-        return convert_lt_files(files)
+        return convert_lt_files(self._get_file_storage(orig=True))
 
     def get_peers(self):
         """Get the peers for this torrent.
@@ -843,6 +867,12 @@ class Torrent:
                 )
             except AttributeError:
                 country = ''
+            except Exception as ex:
+                # Only ignore the IPv6 database error on IPv4-only GeoIP DBs
+                if 'supports IPv4 addresses, not IPv6' in str(ex):
+                    country = ''
+                else:
+                    raise
             else:
                 try:
                     country = ''.join(
@@ -893,17 +923,17 @@ class Torrent:
         if not self.has_metadata:
             return []
 
+        files = self._get_file_storage()
+        file_sizes = [files.file_size(i) for i in range(files.num_files())]
         try:
-            files_progresses = zip(
-                self.handle.file_progress(), self.torrent_info.files()
-            )
+            file_progress = self.handle.file_progress()
         except Exception:
             # Handle libtorrent >=2.0.0,<=2.0.4 file_progress error
-            files_progresses = zip(iter(lambda: 0, 1), self.torrent_info.files())
+            file_progress = (0 for _ in file_sizes)
 
         return [
-            progress / _file.size if _file.size else 0.0
-            for progress, _file in files_progresses
+            progress / size if size else 0.0
+            for progress, size in zip(file_progress, file_sizes)
         ]
 
     def get_tracker_host(self):
@@ -964,7 +994,18 @@ class Torrent:
 
         if self.has_metadata:
             # Use the top-level folder as torrent name.
-            filename = decode_bytes(self.torrent_info.files().file_path(0))
+            files = self._get_file_storage()
+            renamed_files = (
+                self._get_renamed_files()
+                if hasattr(self.torrent_info, 'layout')
+                else None
+            )
+            raw_path = (
+                renamed_files.file_path(files, 0)
+                if renamed_files is not None
+                else files.file_path(0)
+            )
+            filename = decode_bytes(raw_path)
             name = filename.replace('\\', '/', 1).split('/', 1)[0]
         else:
             name = decode_bytes(self.handle.status().name)
@@ -1010,7 +1051,9 @@ class Torrent:
         except ValueError:
             return -1
 
-    def get_status(self, keys, diff=False, update=False, all_keys=False):
+    def get_status(
+        self, keys, diff=False, update=False, all_keys=False, session_id=None
+    ):
         """Returns the status of the torrent based on the keys provided
 
         Args:
@@ -1021,6 +1064,8 @@ class Torrent:
                 if False, the cached values will be returned
             all_keys (bool): If True return all keys while ignoring the keys param
                 if False, return only the requested keys
+            session_id (int, optional): The RPC session ID to diff against.
+                Defaults to the current RPCServer session ID.
 
         Returns:
             dict: a dictionary of the status keys and their values
@@ -1037,7 +1082,8 @@ class Torrent:
             status_dict[key] = self.status_funcs[key]()
 
         if diff:
-            session_id = self.rpcserver.get_session_id()
+            if session_id is None:
+                session_id = self.rpcserver.get_session_id()
             if session_id in self.prev_status:
                 # We have a previous status dict, so lets make a diff
                 status_diff = {}
@@ -1048,7 +1094,7 @@ class Torrent:
                     else:
                         status_diff[key] = value
 
-                self.prev_status[session_id] = status_dict
+                self.prev_status[session_id].update(status_dict)
                 return status_diff
 
             self.prev_status[session_id] = status_dict
@@ -1136,10 +1182,11 @@ class Torrent:
                 'download_location'
             ],  # Deprecated: Use download_location
             'download_location': lambda: self.options['download_location'],
-            'seeds_peers_ratio': lambda: -1.0
-            if self.status.num_incomplete == 0
-            else (  # Use -1.0 to signify infinity
-                self.status.num_complete / self.status.num_incomplete
+            'seeds_peers_ratio': lambda: (
+                -1.0
+                if self.status.num_incomplete == 0
+                # Use -1.0 to signify infinity
+                else (self.status.num_complete / self.status.num_incomplete)
             ),
             'seed_rank': lambda: self.status.seed_rank,
             'state': lambda: self.state,
@@ -1153,32 +1200,33 @@ class Torrent:
             'total_seeds': lambda: self.status.num_complete,
             'total_uploaded': lambda: self.status.all_time_upload,
             'total_wanted': lambda: self.status.total_wanted,
-            'total_remaining': lambda: self.status.total_wanted
-            - self.status.total_wanted_done,
+            'total_remaining': lambda: (
+                self.status.total_wanted - self.status.total_wanted_done
+            ),
             'tracker': lambda: self.status.current_tracker,
             'tracker_host': self.get_tracker_host,
             'trackers': lambda: self.trackers,
             'tracker_status': lambda: self.tracker_status,
             'upload_payload_rate': lambda: self.status.upload_payload_rate,
-            'comment': lambda: decode_bytes(self.torrent_info.comment())
-            if self.has_metadata
-            else '',
-            'creator': lambda: decode_bytes(self.torrent_info.creator())
-            if self.has_metadata
-            else '',
-            'num_files': lambda: self.torrent_info.num_files()
-            if self.has_metadata
-            else 0,
-            'num_pieces': lambda: self.torrent_info.num_pieces()
-            if self.has_metadata
-            else 0,
-            'piece_length': lambda: self.torrent_info.piece_length()
-            if self.has_metadata
-            else 0,
+            'comment': lambda: (
+                decode_bytes(self.torrent_info.comment()) if self.has_metadata else ''
+            ),
+            'creator': lambda: (
+                decode_bytes(self.torrent_info.creator()) if self.has_metadata else ''
+            ),
+            'num_files': lambda: (
+                self.torrent_info.num_files() if self.has_metadata else 0
+            ),
+            'num_pieces': lambda: (
+                self.torrent_info.num_pieces() if self.has_metadata else 0
+            ),
+            'piece_length': lambda: (
+                self.torrent_info.piece_length() if self.has_metadata else 0
+            ),
             'private': lambda: self.torrent_info.priv() if self.has_metadata else False,
-            'total_size': lambda: self.torrent_info.total_size()
-            if self.has_metadata
-            else 0,
+            'total_size': lambda: (
+                self.torrent_info.total_size() if self.has_metadata else 0
+            ),
             'eta': self.get_eta,
             'file_progress': self.get_file_progress,
             'files': self.get_files,
@@ -1276,6 +1324,56 @@ class Torrent:
             return False
         return True
 
+    def set_ssl_certificate(
+        self,
+        certificate_path: str,
+        private_key_path: str,
+        dh_params_path: str,
+        password: str = '',
+    ):
+        """add a peer to the torrent
+
+        Args:
+            certificate_path(str) : Path to the PEM-encoded x509 certificate
+            private_key_path(str) : Path to the PEM-encoded private key
+            dh_params_path(str) : Path to the PEM-encoded Diffie-Hellman parameter
+            password(str) : (Optional) password used to decrypt the private key
+
+        Returns:
+            bool: True is successful, otherwise False
+        """
+        try:
+            self.handle.set_ssl_certificate(
+                certificate_path, private_key_path, dh_params_path, password
+            )
+        except RuntimeError as ex:
+            log.error('Unable to set ssl certificate from file: %s', ex)
+            return False
+        return True
+
+    def set_ssl_certificate_buffer(
+        self,
+        certificate: str,
+        private_key: str,
+        dh_params: str,
+    ):
+        """add a peer to the torrent
+
+        Args:
+            certificate(str) : PEM-encoded content of the x509 certificate
+            private_key(str) : PEM-encoded content of the private key
+            dh_params(str) : PEM-encoded content of the Diffie-Hellman parameters
+
+        Returns:
+            bool: True is successful, otherwise False
+        """
+        try:
+            self.handle.set_ssl_certificate_buffer(certificate, private_key, dh_params)
+        except RuntimeError as ex:
+            log.error('Unable to set ssl certificate from buffer: %s', ex)
+            return False
+        return True
+
     def move_storage(self, dest):
         """Move a torrent's storage location
 
@@ -1357,8 +1455,13 @@ class Torrent:
         filepath = os.path.join(get_config_dir(), 'state', self.torrent_id + '.torrent')
 
         if filedump is None:
-            lt_ct = lt.create_torrent(self.torrent_info)
-            filedump = lt.bencode(lt_ct.generate())
+            if hasattr(lt, 'write_torrent_file'):
+                atp = lt.add_torrent_params()
+                atp.ti = self.torrent_info
+                filedump = lt.bencode(lt.write_torrent_file(atp))
+            else:
+                lt_ct = lt.create_torrent(self.torrent_info)
+                filedump = lt.bencode(lt_ct.generate())
 
         write_file(filepath, filedump)
 
@@ -1434,11 +1537,7 @@ class Torrent:
         for index, filename in filenames:
             # Make sure filename is a sanitized unicode string.
             filename = sanitize_filepath(decode_bytes(filename))
-            # lt needs utf8 byte-string. Otherwise if wstrings enabled, unicode string.
-            try:
-                self.handle.rename_file(index, filename.encode('utf8'))
-            except (UnicodeDecodeError, TypeError):
-                self.handle.rename_file(index, filename)
+            self.handle.rename_file(index, filename)
 
     def rename_folder(self, folder, new_folder):
         """Renames a folder within a torrent.
@@ -1471,10 +1570,7 @@ class Torrent:
                     on_file_rename_complete, wait_on_folder, _file['index']
                 )
                 new_path = _file['path'].replace(folder, new_folder, 1)
-                try:
-                    self.handle.rename_file(_file['index'], new_path.encode('utf8'))
-                except (UnicodeDecodeError, TypeError):
-                    self.handle.rename_file(_file['index'], new_path)
+                self.handle.rename_file(_file['index'], new_path)
 
         def on_folder_rename_complete(dummy_result, torrent, folder, new_folder):
             """Folder rename complete"""
@@ -1544,20 +1640,18 @@ class Torrent:
                 self.status.pieces, self.handle.piece_availability()
             ):
                 if piece:
-                    pieces.append(3)  # Completed.
+                    # Completed.
+                    pieces.append(3)
                 elif avail_piece:
-                    pieces.append(
-                        1
-                    )  # Available, just not downloaded nor being downloaded.
+                    # Available, just not downloaded nor being downloaded.
+                    pieces.append(1)
                 else:
-                    pieces.append(
-                        0
-                    )  # Missing, no known peer with piece, or not asked for yet.
+                    # Missing, no known peer with piece, or not asked for yet.
+                    pieces.append(0)
 
             for peer_info in self.handle.get_peer_info():
                 if peer_info.downloading_piece_index >= 0:
-                    pieces[
-                        peer_info.downloading_piece_index
-                    ] = 2  # Being downloaded from peer.
+                    # Being downloaded from peer.
+                    pieces[peer_info.downloading_piece_index] = 2
 
         return pieces

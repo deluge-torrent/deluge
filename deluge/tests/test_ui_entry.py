@@ -12,8 +12,6 @@ from io import StringIO
 from unittest import mock
 
 import pytest
-import pytest_twisted
-from twisted.internet import defer
 
 import deluge
 import deluge.component as component
@@ -27,7 +25,14 @@ from deluge.ui import ui_entry
 from deluge.ui.web.server import DelugeWeb
 
 from . import common
-from .daemon_base import DaemonBase
+
+# Allow running other tests without GTKUI dependencies available
+try:
+    from deluge.ui.gtk3 import gtkui
+except (ImportError, ValueError):
+    gtkui_libs_available = False
+else:
+    gtkui_libs_available = True
 
 DEBUG_COMMAND = False
 
@@ -68,15 +73,6 @@ class UIBaseTestCase:
         if DEBUG_COMMAND:
             print('Executing: %s\n' % sys.argv, file=sys_stdout)
         return self.var['start_cmd']()
-
-
-class UIWithDaemonBaseTestCase(UIBaseTestCase, DaemonBase):
-    """Subclass for test that require a deluged daemon"""
-
-    def set_up(self):
-        d = self.common_set_up()
-        common.setup_test_logger(level='info', prefix=self.config_dir / self.id())
-        return d
 
 
 class TestDelugeEntry(BaseTestCase):
@@ -144,13 +140,12 @@ class GtkUIBaseTestCase(UIBaseTestCase):
     def test_start_gtk3ui(self):
         self.patch(sys, 'argv', self.var['sys_arg_cmd'])
 
-        from deluge.ui.gtk3 import gtkui
-
         with mock.patch.object(gtkui.GtkUI, 'start', autospec=True):
             self.exec_command()
 
 
 @pytest.mark.gtkui
+@pytest.mark.skipif(not gtkui_libs_available, reason='GTKUI dependencies not available')
 class TestGtkUIDelugeScriptEntry(BaseTestCase, GtkUIBaseTestCase):
     @pytest.fixture(autouse=True)
     def set_var(self, request):
@@ -162,6 +157,7 @@ class TestGtkUIDelugeScriptEntry(BaseTestCase, GtkUIBaseTestCase):
 
 
 @pytest.mark.gtkui
+@pytest.mark.skipif(not gtkui_libs_available, reason='GTKUI dependencies not available')
 class TestGtkUIScriptEntry(BaseTestCase, GtkUIBaseTestCase):
     @pytest.fixture(autouse=True)
     def set_var(self, request):
@@ -321,16 +317,16 @@ class ConsoleUIBaseTestCase(UIBaseTestCase):
             assert 'unrecognized arguments: --ui' in fd.out.getvalue()
 
 
-class ConsoleUIWithDaemonBaseTestCase(UIWithDaemonBaseTestCase):
+class ConsoleUIWithDaemonBaseTestCase(UIBaseTestCase):
     """Implement Console tests that require a running daemon"""
 
     def set_up(self):
         # Avoid calling reactor.shutdown after commands are executed by main.exec_args()
         deluge.ui.console.main.reactor = common.ReactorOverride()
-        return UIWithDaemonBaseTestCase.set_up(self)
+        return super().set_up()
 
     def patch_arg_command(self, command):
-        if type(command) == str:
+        if isinstance(command, str):
             command = [command]
         username, password = get_localhost_auth()
         self.patch(
@@ -346,14 +342,13 @@ class ConsoleUIWithDaemonBaseTestCase(UIWithDaemonBaseTestCase):
             + command,
         )
 
-    @pytest_twisted.inlineCallbacks
-    def test_console_command_add(self):
+    async def test_console_command_add(self):
         filename = common.get_test_data_file('test.torrent')
         self.patch_arg_command([f'add "{filename}"'])
         fd = StringFileDescriptor(sys.stdout)
         self.patch(sys, 'stdout', fd)
 
-        yield self.exec_command()
+        await self.exec_command()
 
         std_output = fd.out.getvalue()
         assert (
@@ -361,8 +356,7 @@ class ConsoleUIWithDaemonBaseTestCase(UIWithDaemonBaseTestCase):
             == 'Attempting to add torrent: ' + filename + '\nTorrent added!\n'
         )
 
-    @pytest_twisted.inlineCallbacks
-    def test_console_command_add_move_completed(self):
+    async def test_console_command_add_move_completed(self):
         filename = common.get_test_data_file('test.torrent')
         tmp_path = 'c:\\tmp' if windows_check() else '/tmp'
         self.patch_arg_command(
@@ -377,7 +371,7 @@ class ConsoleUIWithDaemonBaseTestCase(UIWithDaemonBaseTestCase):
         fd = StringFileDescriptor(sys.stdout)
         self.patch(sys, 'stdout', fd)
 
-        yield self.exec_command()
+        await self.exec_command()
 
         std_output = fd.out.getvalue()
         assert std_output.endswith(
@@ -397,20 +391,19 @@ class ConsoleUIWithDaemonBaseTestCase(UIWithDaemonBaseTestCase):
         assert std_output.startswith('Total upload: ')
         assert std_output.endswith(' Moving: 0\n')
 
-    @defer.inlineCallbacks
-    def test_console_command_config_set_download_location(self):
+    async def test_console_command_config_set_download_location(self):
         fd = StringFileDescriptor(sys.stdout)
         self.patch_arg_command(['config --set download_location /downloads'])
         self.patch(sys, 'stdout', fd)
 
-        yield self.exec_command()
+        await self.exec_command()
         std_output = fd.out.getvalue()
         assert std_output.startswith('Setting "download_location" to: \'/downloads\'')
         assert std_output.endswith('Configuration value successfully updated.\n')
 
 
-@pytest.mark.usefixtures('daemon', 'client')
-class TestConsoleScriptEntryWithDaemon(BaseTestCase, ConsoleUIWithDaemonBaseTestCase):
+@pytest.mark.usefixtures('daemon', 'client', 'base_fixture')
+class TestConsoleScriptEntryWithDaemon(ConsoleUIWithDaemonBaseTestCase):
     @pytest.fixture(autouse=True)
     def set_var(self, request):
         request.cls.var = {

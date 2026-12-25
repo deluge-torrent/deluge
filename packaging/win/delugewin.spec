@@ -107,41 +107,93 @@ datas += copy_metadata('twisted', recursive=True)
 # Copy UI/Plugin and translation files to where pyinstaller expects
 package_data = collect_data_files('deluge')
 datas += package_data
+# Workaround for Console UI files not being included in package data
+datas += [('../../deluge/ui/console', 'deluge/ui/console')]
 
 icon = [src for src, dest in package_data if src.endswith('deluge.ico')][0]
 
 # List of executables to produce
-executables = {
-    'deluge-script.pyw': {'name': 'deluge', 'console': False, 'gtk': True},
-    'deluge-gtk-script.pyw': {'name': 'deluge-gtk', 'console': False, 'gtk': True},
-    'deluge-debug-script.py': {'name': 'deluge-debug', 'console': True, 'gtk': True},
-    'deluge-console-script.py': {
+executables = [
+    {
+        'name': 'deluge',
+        'entry_point': 'deluge.ui.ui_entry:start_ui',
+        'console': False,
+        'gtk': True,
+    },
+    {
+        'name': 'deluge-gtk',
+        'entry_point': 'deluge.ui.gtk3:start',
+        'console': False,
+        'gtk': True,
+    },
+    {
+        'name': 'deluge-debug',
+        'entry_point': 'deluge.ui.ui_entry:start_ui',
+        'console': True,
+        'gtk': True,
+    },
+    {
         'name': 'deluge-console',
+        'entry_point': 'deluge.ui.console:start',
         'console': True,
         'gtk': False,
     },
-    'deluged-script.pyw': {'name': 'deluged', 'console': False, 'gtk': False},
-    'deluged-debug-script.py': {'name': 'deluged-debug', 'console': True, 'gtk': False},
-    'deluge-web-debug-script.py': {
+    {
+        'name': 'deluged',
+        'entry_point': 'deluge.core.daemon_entry:start_daemon',
+        'console': False,
+        'gtk': False,
+    },
+    {
+        'name': 'deluged-debug',
+        'entry_point': 'deluge.core.daemon_entry:start_daemon',
+        'console': True,
+        'gtk': False,
+    },
+    {
         'name': 'deluge-web-debug',
+        'entry_point': 'deluge.ui.web:start',
         'console': True,
         'gtk': False,
     },
-    'deluge-web-script.pyw': {'name': 'deluge-web', 'console': False, 'gtk': False},
-}
+    {
+        'name': 'deluge-web',
+        'entry_point': 'deluge.ui.web:start',
+        'console': False,
+        'gtk': False,
+    },
+]
+
+entrypoint_dir = os.path.join(workpath, 'entrypoints')
+os.makedirs(entrypoint_dir, exist_ok=True)
 
 analysis = {}
 exe = {}
 coll = []
 
 # Perform analysis
-for e, d in executables.items():
+for d in executables:
+    name = d['name']
+    module, func = d['entry_point'].split(':')
+    ext = '.py' if d['console'] else '.pyw'
+    script_path = os.path.join(entrypoint_dir, f'{name}-script{ext}')
+    with open(script_path, 'w', encoding='utf-8') as f:
+        f.write(
+            'import re\n'
+            'import sys\n'
+            f'from {module} import {func}\n'
+            '\n'
+            "if __name__ == '__main__':\n"
+            "    sys.argv[0] = re.sub(r'(-script\\.pyw?|\\.exe)?$', '', sys.argv[0])\n"
+            f'    sys.exit({func}())\n'
+        )
+
     runtime_hooks = []
     if d['gtk']:
         runtime_hooks += [os.path.join(SPECPATH, 'pyi_rth_gtk_csd.py')]
 
-    analysis[e] = Analysis(
-        [os.path.abspath(os.path.join(HOMEPATH, os.pardir, os.pardir, 'Scripts', e))],
+    analysis[name] = Analysis(
+        [script_path],
         pathex=[],
         binaries=binaries,
         datas=datas,
@@ -157,13 +209,14 @@ for e, d in executables.items():
     )
 
 # Executable
-for e, d in executables.items():
-    exe[e] = EXE(
-        PYZ(analysis[e].pure, analysis[e].zipped_data, cipher=None),
-        analysis[e].scripts,
+for d in executables:
+    name = d['name']
+    exe[name] = EXE(
+        PYZ(analysis[name].pure, analysis[name].zipped_data, cipher=None),
+        analysis[name].scripts,
         [],
         exclude_binaries=True,
-        name=d['name'],
+        name=name,
         debug=False,
         bootloader_ignore_signals=False,
         strip=False,
@@ -177,7 +230,13 @@ for e, d in executables.items():
     )
 
 # Collect
-for e, d in executables.items():
-    coll += exe[e], analysis[e].binaries, analysis[e].zipfiles, analysis[e].datas
+for d in executables:
+    name = d['name']
+    coll += (
+        exe[name],
+        analysis[name].binaries,
+        analysis[name].zipfiles,
+        analysis[name].datas,
+    )
 
 COLLECT(*coll, strip=False, upx=True, upx_exclude=[], name='Deluge')

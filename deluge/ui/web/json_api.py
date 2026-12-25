@@ -6,12 +6,13 @@
 # See LICENSE for more details.
 #
 
-import cgi
+import email.message
 import json
 import logging
 import os
 import shutil
 import tempfile
+import time
 from base64 import b64encode
 from types import FunctionType
 
@@ -22,16 +23,22 @@ from twisted.web import http, resource, server
 from deluge import component, httpdownloader
 from deluge.common import AUTH_LEVEL_DEFAULT, get_magnet_info, is_magnet
 from deluge.configmanager import get_config_dir
+from deluge.decorators import maybe_coroutine
 from deluge.error import NotAuthorizedError
 from deluge.i18n import get_languages
-from deluge.ui.client import Client, client
+from deluge.ui.client import client
 from deluge.ui.common import FileTree2, TorrentInfo
 from deluge.ui.coreconfig import CoreConfig
 from deluge.ui.hostlist import HostList
 from deluge.ui.sessionproxy import SessionProxy
-from deluge.ui.web.common import _
 
 log = logging.getLogger(__name__)
+
+# Drop a session's update_ui baseline once it has stopped polling, so a browser
+# that never logs out does not pin a copy of the whole torrent list forever.
+GRID_STATE_EXPIRY = 300
+# Cap baselines per auth session (e.g. multiple browser tabs) to bound memory.
+MAX_GRID_STATES_PER_SESSION = 16
 
 
 class JSONComponent(component.Component):
@@ -143,10 +150,7 @@ class JSON(resource.Resource, component.Component):
             params = request_data['params']
             request_id = request_data['id']
         except KeyError as ex:
-            message = 'Invalid JSON request, missing param {} in {}'.format(
-                ex,
-                request_data,
-            )
+            message = f'Invalid JSON request, missing param {ex} in {request_data}'
             raise JSONException(message)
 
         result = None
@@ -191,7 +195,9 @@ class JSON(resource.Resource, component.Component):
         Handler to take the json data as a string and pass it on to the
         _handle_request method for further processing.
         """
-        content_type, _ = cgi.parse_header(request.getHeader(b'content-type').decode())
+        message = email.message.EmailMessage()
+        message['content-type'] = request.getHeader(b'content-type').decode()
+        content_type = message.get_content_type()
         if content_type != 'application/json':
             message = 'Invalid JSON request content-type: %s' % content_type
             raise JSONException(message)
@@ -380,6 +386,10 @@ class WebApi(JSONComponent):
         self.hostlist = HostList()
         self.core_config = CoreConfig()
         self.event_queue = EventQueue()
+        # (session_id, client_id) -> the last torrent status sent to that
+        # browser tab, so update_ui can send only what changed. See
+        # _diff_against_grid_state.
+        self.grid_state = {}
         try:
             self.sessionproxy = component.get('SessionProxy')
         except KeyError:
@@ -442,6 +452,7 @@ class WebApi(JSONComponent):
         return self.sessionproxy.start()
 
     def stop(self):
+        self.grid_state.clear()
         self.core_config.stop()
         self.sessionproxy.stop()
         return defer.succeed(True)
@@ -484,8 +495,62 @@ class WebApi(JSONComponent):
         d.addCallback(on_disconnect)
         return d
 
+    def _diff_against_grid_state(
+        self, session_id, keys, filter_dict, torrents, client_id=None
+    ):
+        """Reduce a full status dict to what changed since this tab's last update.
+
+        Returns ``(torrents, removed)``. The first element is ``torrents``
+        itself, unchanged, when there is no usable baseline and the caller has
+        to send everything.
+
+        The baseline is what was last *sent*, so a response lost in flight
+        leaves the browser behind. The browser is responsible for asking for a
+        full update again after any error; see UI.js.
+        """
+        now = time.time()
+        for stale_key, state in list(self.grid_state.items()):
+            if now - state['time'] > GRID_STATE_EXPIRY:
+                del self.grid_state[stale_key]
+
+        state_key = (session_id, client_id)
+        state = self.grid_state.get(state_key)
+        self.grid_state[state_key] = {
+            'keys': keys,
+            'filter_dict': filter_dict,
+            'sent': torrents,
+            'time': now,
+        }
+
+        session_keys = [k for k in self.grid_state if k[0] == session_id]
+        if len(session_keys) > MAX_GRID_STATES_PER_SESSION:
+            oldest = min(
+                (k for k in session_keys if k != state_key),
+                key=lambda k: self.grid_state[k]['time'],
+            )
+            del self.grid_state[oldest]
+
+        # A different request shape makes the previous response no basis for a
+        # diff: the browser is about to rebuild the grid anyway.
+        if not state or state['keys'] != keys or state['filter_dict'] != filter_dict:
+            return torrents, []
+
+        previous = state['sent']
+        changed = {}
+        for torrent_id, status in torrents.items():
+            was = previous.get(torrent_id)
+            if was is None:
+                changed[torrent_id] = status
+                continue
+            delta = {k: v for k, v in status.items() if k not in was or was[k] != v}
+            if delta:
+                changed[torrent_id] = delta
+
+        removed = [t_id for t_id in previous if t_id not in torrents]
+        return changed, removed
+
     @export
-    def update_ui(self, keys, filter_dict):
+    def update_ui(self, keys, filter_dict, diff=False, client_id=None):
         """
         Gather the information required for updating the web interface.
 
@@ -493,6 +558,15 @@ class WebApi(JSONComponent):
         :type keys: list
         :param filter_dict: the filters to apply when selecting torrents.
         :type filter_dict: dictionary
+        :param diff: if True, send only the fields that changed since this
+            tab's last update, plus a list of torrents that went away.
+            The response says which form it took in its own ``diff`` key,
+            since a request for a diff still gets a full status when there
+            is no baseline to compare against.
+        :type diff: bool
+        :param client_id: optional per-tab identifier so multiple browser tabs
+            sharing the same session cookie keep independent diff baselines.
+        :type client_id: str or None
         :returns: The torrent and UI information.
         :rtype: dictionary
         """
@@ -500,6 +574,8 @@ class WebApi(JSONComponent):
         ui_info = {
             'connected': client.connected(),
             'torrents': None,
+            'removed': [],
+            'diff': False,
             'filters': None,
             'stats': {
                 'max_download': self.core_config.get('max_download_speed'),
@@ -511,6 +587,10 @@ class WebApi(JSONComponent):
         if not client.connected():
             d.callback(ui_info)
             return d
+
+        # __request__ is only valid for the duration of this call, but
+        # got_torrents runs later off a deferred.
+        session_id = getattr(__request__, 'session_id', None)  # noqa: F821
 
         def got_stats(stats):
             ui_info['stats']['num_connections'] = stats['peer.num_peers_connected']
@@ -537,7 +617,17 @@ class WebApi(JSONComponent):
             ui_info['stats']['external_ip'] = external_ip
 
         def got_torrents(torrents):
-            ui_info['torrents'] = torrents
+            if not diff or session_id is None:
+                self.grid_state.pop((session_id, client_id), None)
+                ui_info['torrents'] = torrents
+                return
+
+            sent, removed = self._diff_against_grid_state(
+                session_id, keys, filter_dict, torrents, client_id=client_id
+            )
+            ui_info['torrents'] = sent
+            ui_info['removed'] = removed
+            ui_info['diff'] = sent is not torrents
 
         def on_complete(result):
             d.callback(ui_info)
@@ -600,7 +690,10 @@ class WebApi(JSONComponent):
 
                 progresses = dirinfo.setdefault('progresses', [])
                 progresses.append(torrent_file['size'] * torrent_file['progress'] / 100)
-                dirinfo['progress'] = sum(progresses) / dirinfo['size'] * 100
+                if dirinfo['size'] > 0:
+                    dirinfo['progress'] = sum(progresses) / dirinfo['size'] * 100
+                else:
+                    dirinfo['progress'] = 100
                 dirinfo['path'] = dirname
                 dirname = os.path.dirname(dirname)
 
@@ -741,18 +834,6 @@ class WebApi(JSONComponent):
                 deferreds.append(d)
         return DeferredList(deferreds, consumeErrors=False)
 
-    def _get_host(self, host_id):
-        """Information about a host from supplied host id.
-
-        Args:
-            host_id (str): The id of the host.
-
-        Returns:
-            list: The host information, empty list if not found.
-
-        """
-        return list(self.hostlist.get_host_info(host_id))
-
     @export
     def get_hosts(self):
         """
@@ -835,39 +916,18 @@ class WebApi(JSONComponent):
         client.start_daemon(port, get_config_dir())
 
     @export
-    def stop_daemon(self, host_id):
-        """
-        Stops a running daemon.
-
-        :param host_id: the hash id of the host
-        :type host_id: string
-        """
-        main_deferred = Deferred()
-        host = self._get_host(host_id)
-        if not host:
-            main_deferred.callback((False, _('Daemon does not exist')))
-            return main_deferred
-
+    @maybe_coroutine
+    async def stop_daemon(self, host_id):
         try:
+            await self.hostlist.connect_host(host_id)
+        except Exception as err:
+            msg = f'Error occurred stopping daemon: {err}'
+            result = (False, msg)
+        else:
+            client.daemon.shutdown()
+            result = (True,)
 
-            def on_connect(connected, c):
-                if not connected:
-                    main_deferred.callback((False, _('Daemon not running')))
-                    return
-                c.daemon.shutdown()
-                main_deferred.callback((True,))
-
-            def on_connect_failed(reason):
-                main_deferred.callback((False, reason))
-
-            host, port, user, password = host[1:5]
-            c = Client()
-            d = c.connect(host, port, user, password)
-            d.addCallback(on_connect, c)
-            d.addErrback(on_connect_failed)
-        except Exception:
-            main_deferred.callback((False, 'An error occurred'))
-        return main_deferred
+        return Deferred().callback(result)
 
     @export
     def get_config(self):
@@ -979,6 +1039,16 @@ class WebApi(JSONComponent):
         """
         return self.event_queue.get_events(__request__.session_id)
 
+    @export
+    def set_theme(self, theme):
+        """
+        Sets a new Theme to the WebUI
+
+        Args:
+            theme (str): the theme to apply
+        """
+        component.get('DelugeWeb').set_theme(theme)
+
 
 class WebUtils(JSONComponent):
     """
@@ -997,3 +1067,13 @@ class WebUtils(JSONComponent):
              list: of tuples ``[(lang-id, language-name), ...]``
         """
         return get_languages()
+
+    @export
+    def get_themes(self):
+        """
+        Get the available themes
+
+        Returns:
+            list: of themes ``[theme1, theme2, ...]``
+        """
+        return component.get('DelugeWeb').get_themes()

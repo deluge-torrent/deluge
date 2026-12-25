@@ -322,20 +322,20 @@ class StoredValuesList(ValueList):
         self.paths_without_trailing_path_sep = False
 
         # Add signal handlers
-        self.signal_handlers[
-            'on_stored_values_treeview_mouse_button_press_event'
-        ] = self.on_treeview_mouse_button_press_event
+        self.signal_handlers['on_stored_values_treeview_mouse_button_press_event'] = (
+            self.on_treeview_mouse_button_press_event
+        )
 
-        self.signal_handlers[
-            'on_stored_values_treeview_key_press_event'
-        ] = self.on_stored_values_treeview_key_press_event
-        self.signal_handlers[
-            'on_stored_values_treeview_key_release_event'
-        ] = self.on_stored_values_treeview_key_release_event
+        self.signal_handlers['on_stored_values_treeview_key_press_event'] = (
+            self.on_stored_values_treeview_key_press_event
+        )
+        self.signal_handlers['on_stored_values_treeview_key_release_event'] = (
+            self.on_stored_values_treeview_key_release_event
+        )
 
-        self.signal_handlers[
-            'on_cellrenderertext_edited'
-        ] = self.on_cellrenderertext_edited
+        self.signal_handlers['on_cellrenderertext_edited'] = (
+            self.on_cellrenderertext_edited
+        )
 
     def on_cellrenderertext_edited(self, cellrenderertext, path, new_text):
         """
@@ -447,9 +447,7 @@ class StoredValuesList(ValueList):
                 return True
             # Add current value to saved list
             elif is_ascii_value(keyval, 's'):
-                super(
-                    PathChooserComboBox, self
-                ).add_current_value_to_saved_list()  # pylint: disable=bad-super-call
+                super(PathChooserComboBox, self).add_current_value_to_saved_list()
                 return True
             # Edit selected value
             elif is_ascii_value(keyval, 'e'):
@@ -465,17 +463,17 @@ class CompletionList(ValueList):
         self.completion_scrolled_window = self.builder.get_object(
             'completion_scrolled_window'
         )
-        self.signal_handlers[
-            'on_completion_treeview_key_press_event'
-        ] = self.on_completion_treeview_key_press_event
-        self.signal_handlers[
-            'on_completion_treeview_motion_notify_event'
-        ] = self.on_completion_treeview_motion_notify_event
+        self.signal_handlers['on_completion_treeview_key_press_event'] = (
+            self.on_completion_treeview_key_press_event
+        )
+        self.signal_handlers['on_completion_treeview_motion_notify_event'] = (
+            self.on_completion_treeview_motion_notify_event
+        )
 
         # Add super class signal handler
-        self.signal_handlers[
-            'on_completion_treeview_mouse_button_press_event'
-        ] = super().on_treeview_mouse_button_press_event
+        self.signal_handlers['on_completion_treeview_mouse_button_press_event'] = (
+            super().on_treeview_mouse_button_press_event
+        )
 
     def reduce_values(self, prefix):
         """
@@ -538,6 +536,12 @@ class PathChooserPopup:
         # Entry is not yet visible
         if not self.path_entry.get_realized():
             return
+        # Without a parent, Wayland cannot map the popup and the input grab
+        # keeps failing, leaving the UI unresponsive.
+        toplevel = self.path_entry.get_toplevel()
+        if toplevel.is_toplevel():
+            self.popup_window.set_transient_for(toplevel)
+            self.popup_window.set_attached_to(self.path_entry)
         self.set_window_position_and_size()
 
     def popdown(self):
@@ -546,6 +550,7 @@ class PathChooserPopup:
         if not self.path_entry.get_realized():
             return
         self.popup_window.grab_remove()
+        self.popup_window.get_display().get_default_seat().ungrab()
         self.popup_window.hide()
 
     def is_popped_up(self):
@@ -670,33 +675,25 @@ class PathChooserPopup:
         return x, y, width, height
 
     def popup_grab_window(self):
-        activate_time = 0
-        if (
-            Gdk.pointer_grab(
-                self.popup_window.get_window(),
-                True,
-                (
-                    Gdk.EventMask.BUTTON_PRESS_MASK
-                    | Gdk.EventMask.BUTTON_RELEASE_MASK
-                    | Gdk.EventMask.POINTER_MOTION_MASK
-                ),
-                None,
-                None,
-                activate_time,
-            )
-            == 0
-        ):
-            if (
-                Gdk.keyboard_grab(self.popup_window.get_window(), True, activate_time)
-                == 0
-            ):
-                return True
-            else:
-                self.popup_window.get_window().get_display().pointer_ungrab(
-                    activate_time
-                )
-                return False
-        return False
+        window = self.popup_window.get_window()
+        seat = window.get_display().get_default_seat()
+        status = seat.grab(
+            window, Gdk.SeatCapabilities.ALL, True, None, None, None, None
+        )
+        return status == Gdk.GrabStatus.SUCCESS
+
+    def regrab_popup_window(self):
+        """Regain the input grab if another widget took it, e.g. a context menu.
+
+        Grabbing on Wayland triggers a new focus-out event, so only grab again
+        when the keyboard is not already grabbed, otherwise this loops forever.
+        """
+        if not self.is_popped_up():
+            return
+        display = self.popup_window.get_display()
+        keyboard = display.get_default_seat().get_keyboard()
+        if not display.device_is_grabbed(keyboard):
+            self.popup_grab_window()
 
     def set_entry_value(self, path, popdown=False):
         """
@@ -756,23 +753,23 @@ class StoredValuesPopup(StoredValuesList, PathChooserPopup):
         self.popup_buttonbox = self.builder.get_object('buttonbox')
 
         # Add signal handlers
-        self.signal_handlers[
-            'on_buttonbox_key_press_event'
-        ] = self.on_buttonbox_key_press_event
-        self.signal_handlers[
-            'on_stored_values_treeview_scroll_event'
-        ] = self.on_scroll_event
-        self.signal_handlers[
-            'on_button_toggle_dropdown_scroll_event'
-        ] = self.on_scroll_event
+        self.signal_handlers['on_buttonbox_key_press_event'] = (
+            self.on_buttonbox_key_press_event
+        )
+        self.signal_handlers['on_stored_values_treeview_scroll_event'] = (
+            self.on_scroll_event
+        )
+        self.signal_handlers['on_button_toggle_dropdown_scroll_event'] = (
+            self.on_scroll_event
+        )
         self.signal_handlers['on_entry_text_scroll_event'] = self.on_scroll_event
-        self.signal_handlers[
-            'on_stored_values_popup_window_focus_out_event'
-        ] = self.on_stored_values_popup_window_focus_out_event
+        self.signal_handlers['on_stored_values_popup_window_focus_out_event'] = (
+            self.on_stored_values_popup_window_focus_out_event
+        )
         # For when clicking outside the popup
-        self.signal_handlers[
-            'on_stored_values_popup_window_button_press_event'
-        ] = self.on_popup_window_button_press_event
+        self.signal_handlers['on_stored_values_popup_window_button_press_event'] = (
+            self.on_popup_window_button_press_event
+        )
 
         # Buttons for manipulating the list
         self.signal_handlers['on_button_add_clicked'] = self.on_button_add_clicked
@@ -780,12 +777,12 @@ class StoredValuesPopup(StoredValuesList, PathChooserPopup):
         self.signal_handlers['on_button_remove_clicked'] = self.on_button_remove_clicked
         self.signal_handlers['on_button_up_clicked'] = self.on_button_up_clicked
         self.signal_handlers['on_button_down_clicked'] = self.on_button_down_clicked
-        self.signal_handlers[
-            'on_button_default_clicked'
-        ] = self.on_button_default_clicked
-        self.signal_handlers[
-            'on_button_properties_clicked'
-        ] = self.path_entry._on_button_properties_clicked
+        self.signal_handlers['on_button_default_clicked'] = (
+            self.on_button_default_clicked
+        )
+        self.signal_handlers['on_button_properties_clicked'] = (
+            self.path_entry._on_button_properties_clicked
+        )
 
     def popup(self):
         """
@@ -817,7 +814,7 @@ class StoredValuesPopup(StoredValuesList, PathChooserPopup):
         Popup sometimes loses the focus to the text entry, e.g. when right click
         shows a popup menu on a row. This regains the focus.
         """
-        self.popup_grab_window()
+        self.regrab_popup_window()
         return True
 
     def on_scroll_event(self, widget, event):
@@ -911,17 +908,17 @@ class PathCompletionPopup(CompletionList, PathChooserPopup):
         CompletionList.__init__(self)
 
         # Add signal handlers
-        self.signal_handlers[
-            'on_completion_treeview_scroll_event'
-        ] = self.on_scroll_event
-        self.signal_handlers[
-            'on_completion_popup_window_focus_out_event'
-        ] = self.on_completion_popup_window_focus_out_event
+        self.signal_handlers['on_completion_treeview_scroll_event'] = (
+            self.on_scroll_event
+        )
+        self.signal_handlers['on_completion_popup_window_focus_out_event'] = (
+            self.on_completion_popup_window_focus_out_event
+        )
 
         # For when clicking outside the popup
-        self.signal_handlers[
-            'on_completion_popup_window_button_press_event'
-        ] = self.on_popup_window_button_press_event
+        self.signal_handlers['on_completion_popup_window_button_press_event'] = (
+            self.on_popup_window_button_press_event
+        )
 
     def popup(self):
         """
@@ -955,7 +952,7 @@ class PathCompletionPopup(CompletionList, PathChooserPopup):
         Popup sometimes loses the focus to the text entry, e.g. when right click
         shows a popup menu on a row. This regains the focus.
         """
-        self.popup_grab_window()
+        self.regrab_popup_window()
         return True
 
     def on_scroll_event(self, widget, event):
@@ -986,15 +983,15 @@ class PathAutoCompleter:
         self.auto_complete_enabled = True
         self.signal_handlers = self.completion_popup.signal_handlers
 
-        self.signal_handlers[
-            'on_completion_popup_window_key_press_event'
-        ] = self.on_completion_popup_window_key_press_event
-        self.signal_handlers[
-            'on_entry_text_delete_text'
-        ] = self.on_entry_text_delete_text
-        self.signal_handlers[
-            'on_entry_text_insert_text'
-        ] = self.on_entry_text_insert_text
+        self.signal_handlers['on_completion_popup_window_key_press_event'] = (
+            self.on_completion_popup_window_key_press_event
+        )
+        self.signal_handlers['on_entry_text_delete_text'] = (
+            self.on_entry_text_delete_text
+        )
+        self.signal_handlers['on_entry_text_insert_text'] = (
+            self.on_entry_text_insert_text
+        )
         self.accelerator_string = Gtk.accelerator_name(Gdk.KEY_Tab, 0)
 
     def on_entry_text_insert_text(self, entry, new_text, new_text_length, position):

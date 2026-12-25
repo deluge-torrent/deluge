@@ -11,15 +11,13 @@
 # See LICENSE for more details.
 #
 
-import os.path
 from functools import wraps
+from importlib.resources import files
 from sys import exc_info
 
-from pkg_resources import resource_filename
 
-
-def get_resource(filename):
-    return resource_filename(__package__, os.path.join('data', filename))
+def get_resource(filename: str) -> str:
+    return str(files(__package__) / 'data' / filename)
 
 
 def raises_errors_as(error):
@@ -107,11 +105,11 @@ class IP:
         try:
             q1, q2, q3, q4 = (int(q) for q in ip.split('.'))
         except ValueError:
-            raise BadIP(_('The IP address "%s" is badly formed' % ip))
+            raise BadIP(_('The IP address "%s" is badly formed') % ip)
         if q1 < 0 or q2 < 0 or q3 < 0 or q4 < 0:
-            raise BadIP(_('The IP address "%s" is badly formed' % ip))
+            raise BadIP(_('The IP address "%s" is badly formed') % ip)
         elif q1 > 255 or q2 > 255 or q3 > 255 or q4 > 255:
-            raise BadIP(_('The IP address "%s" is badly formed' % ip))
+            raise BadIP(_('The IP address "%s" is badly formed') % ip)
         return cls(q1, q2, q3, q4)
 
     def quadrants(self):
@@ -165,8 +163,4 @@ class IP:
         return self.long == other.long
 
     def __repr__(self):
-        return '<{} long={} address="{}">'.format(
-            self.__class__.__name__,
-            self.long,
-            self.address,
-        )
+        return f'<{self.__class__.__name__} long={self.long} address="{self.address}">'

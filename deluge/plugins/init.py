@@ -9,6 +9,7 @@
 """
 This base class is used in plugin's __init__ for the plugin entry points.
 """
+
 import logging
 
 log = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ class PluginInitBase:
     _plugin_cls = None
 
     def __init__(self, plugin_name):
-        self.plugin = self._plugin_cls(plugin_name)  # pylint: disable=not-callable
+        self.plugin = self._plugin_cls(plugin_name)
 
     def enable(self):
         return self.plugin.enable()

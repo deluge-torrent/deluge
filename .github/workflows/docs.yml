@@ -15,31 +15,22 @@ jobs:
 
     steps:
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v2
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.8"
-      - name: Cache pip
-        uses: actions/cache@v2
-        with:
-          # This path is specific to Ubuntu
-          path: ~/.cache/pip
-          # Look to see if there is a cache hit for the corresponding requirements file
-          key: ${{ runner.os }}-pip-${{ hashFiles('requirements*.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
-            ${{ runner.os }}-
+          enable-cache: true
+          python-version: "3.10"
 
       - name: Install dependencies
         run: |
-          pip install --upgrade pip wheel
-          pip install tox
           sudo apt-get install enchant-2
+          uv sync --locked --no-default-groups --group docs
 
-      - name: Test with tox
-        env:
-          TOX_ENV: docs
+      - name: Build docs
         run: |
-          tox -e $TOX_ENV
+          uv run sphinx-build -v -j auto -E -b html -d docs/build/doctrees docs/source docs/build/html
+          uv run sphinx-build -v -j auto -b spelling -d docs/build/doctrees docs/source docs/build/spelling

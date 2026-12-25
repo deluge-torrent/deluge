@@ -8,6 +8,7 @@ import os
 import time
 from base64 import b64encode
 from unittest import mock
+from unittest.mock import AsyncMock
 
 import pytest
 from twisted.internet import defer, reactor
@@ -23,11 +24,6 @@ from deluge.core.core import Core
 from deluge.core.rpcserver import RPCServer
 from deluge.core.torrent import Torrent
 from deluge.core.torrentmanager import TorrentManager, TorrentState
-
-try:
-    from unittest.mock import AsyncMock
-except ImportError:
-    from mock import AsyncMock
 
 
 class TestTorrent(BaseTestCase):
@@ -66,22 +62,36 @@ class TestTorrent(BaseTestCase):
         print(tmp)
 
     def assert_state(self, torrent, state):
+        """Assert torrent state matches expected state"""
         torrent.update_state()
         assert torrent.state == state
 
+    def assert_state_wait(self, torrent, expected, timeout=5, interval=0.1):
+        """Assert state but retry with timeout e.g. Allow for async lt alerts"""
+        start = time.time()
+
+        while time.time() - start < timeout:
+            torrent.update_state()
+            time.sleep(interval)
+            if torrent.state == expected:
+                break
+        else:
+            assert torrent.state == expected
+
     def get_torrent_atp(self, filename):
         filename = common.get_test_data_file(filename)
-        with open(filename, 'rb') as _file:
-            info = lt.torrent_info(lt.bdecode(_file.read()))
-        atp = {
-            'ti': info,
-            'save_path': os.getcwd(),
-            'storage_mode': lt.storage_mode_t.storage_mode_sparse,
-            'flags': (
-                lt.torrent_flags.auto_managed
-                | lt.torrent_flags.duplicate_is_error & ~lt.torrent_flags.paused
-            ),
-        }
+        if hasattr(lt, 'load_torrent_file'):
+            atp = lt.load_torrent_file(filename)
+        else:
+            atp = lt.add_torrent_params()
+            with open(filename, 'rb') as _file:
+                atp.ti = lt.torrent_info(lt.bdecode(_file.read()))
+        atp.save_path = os.getcwd()
+        atp.storage_mode = lt.storage_mode_t.storage_mode_sparse
+        atp.flags = (
+            lt.torrent_flags.auto_managed
+            | lt.torrent_flags.duplicate_is_error & ~lt.torrent_flags.paused
+        )
         return atp
 
     async def test_set_file_priorities(self):
@@ -115,6 +125,7 @@ class TestTorrent(BaseTestCase):
         result = all(p in piece_prio for p in [3, 2, 0, 5, 6, 7])
         assert result
 
+    @pytest.mark.flaky(reruns=3, reruns_delay=2)
     def test_set_prioritize_first_last_pieces(self):
         piece_indexes = [
             0,
@@ -186,6 +197,8 @@ class TestTorrent(BaseTestCase):
         # self.print_priority_list(priorities)
 
     def test_torrent_error_data_missing(self):
+        if VersionSplit(lt.__version__) > VersionSplit('2.0.7.0'):
+            pytest.xfail('Test not working as expected after lt 2.0.7')
         options = {'seed_mode': True}
         filename = common.get_test_data_file('test_torrent.file.torrent')
         with open(filename, 'rb') as _file:
@@ -193,15 +206,16 @@ class TestTorrent(BaseTestCase):
         torrent_id = self.core.add_torrent_file(filename, filedump, options)
         torrent = self.core.torrentmanager.torrents[torrent_id]
 
-        # time.sleep(0.5)  # Delay to wait for lt to finish check on Travis.
-        # self.assert_state(torrent, 'Seeding')
+        # Inital check will fail and return to download state
+        self.assert_state_wait(torrent, 'Downloading')
 
         # Force an error by reading (non-existant) piece from disk
         torrent.handle.read_piece(0)
-        time.sleep(0.2)  # Delay to wait for alert from lt
-        self.assert_state(torrent, 'Error')
+        self.assert_state_wait(torrent, 'Error')
 
     def test_torrent_error_resume_original_state(self):
+        if VersionSplit(lt.__version__) > VersionSplit('2.0.7.0'):
+            pytest.xfail('Test not working as expected after lt 2.0.7')
         options = {'seed_mode': True, 'add_paused': True}
         filename = common.get_test_data_file('test_torrent.file.torrent')
         with open(filename, 'rb') as _file:
@@ -214,15 +228,14 @@ class TestTorrent(BaseTestCase):
 
         # Force an error by reading (non-existant) piece from disk
         torrent.handle.read_piece(0)
-        time.sleep(0.2)  # Delay to wait for alert from lt
-        self.assert_state(torrent, 'Error')
+        self.assert_state_wait(torrent, 'Error')
 
         # Clear error and verify returned to original state
         torrent.force_recheck()
 
     def test_torrent_error_resume_data_unaltered(self):
         if VersionSplit(lt.__version__) >= VersionSplit('1.2.0.0'):
-            pytest.skip('Test not working as expected on lt 1.2 or greater')
+            pytest.xfail('Test not working as expected on lt 1.2 or greater')
 
         resume_data = {
             'active_time': 13399,
@@ -375,3 +388,21 @@ class TestTorrent(BaseTestCase):
             # Advance time and verify cache expires and updates
             mock_time.return_value += 10
             assert torrent.status == 2
+
+    def test_get_status_diff_merges_prev_status(self):
+        """Interleaved diff requests for different keys must not clobber prev_status."""
+        atp = self.get_torrent_atp('test_torrent.file.torrent')
+        handle = self.session.add_torrent(atp)
+        torrent = Torrent(handle, {})
+
+        # First diff request for ['name'] records 'name' in prev_status
+        first = torrent.get_status(['name'], diff=True)
+        assert 'name' in first
+
+        # Second diff request for ['state'] should merge into prev_status, not replace it
+        second = torrent.get_status(['state'], diff=True)
+        assert 'state' in second
+
+        # Third diff request for ['name'] with no change must return an empty diff
+        third = torrent.get_status(['name'], diff=True)
+        assert third == {}

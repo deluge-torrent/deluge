@@ -61,7 +61,7 @@
         return String.format(
             '<div style="background: url(' +
                 deluge.config.base +
-                'tracker/{0}) no-repeat; padding-left: 20px;">{0}</div>',
+                'tracker/{0}) no-repeat; background-size: contain; padding-left: 20px;">{0}</div>',
             Ext.util.Format.htmlEncode(value)
         );
     }
@@ -442,7 +442,15 @@
             return ids;
         },
 
-        update: function (torrents, wipe) {
+        /**
+         * @param {Object} torrents keyed by id. Either a full status for every
+         *     torrent, or, when removed is given, only the fields that changed
+         *     plus a full status for torrents the client has not seen.
+         * @param {Boolean} wipe reload the grid from scratch.
+         * @param {Array} [removed] ids to drop, or omitted/null when torrents
+         *     is a full status and anything missing from it is gone.
+         */
+        update: function (torrents, wipe, removed) {
             var store = this.getStore();
 
             // Need to perform a complete reload of the torrent grid.
@@ -475,13 +483,29 @@
             }
             store.add(newTorrents);
 
-            // Remove any torrents that should not be in the store.
-            store.each(function (record) {
-                if (!torrents[record.id]) {
-                    store.remove(record);
-                    delete this.torrents[record.id];
-                }
-            }, this);
+            // Remove any torrents that should not be in the store. Scanning
+            // the store for absentees is only meaningful when torrents holds
+            // every torrent; against a delta, absent means unchanged.
+            if (removed) {
+                Ext.each(
+                    removed,
+                    function (torrentId) {
+                        var record = store.getById(torrentId);
+                        if (record) {
+                            store.remove(record);
+                        }
+                        delete this.torrents[torrentId];
+                    },
+                    this
+                );
+            } else {
+                store.each(function (record) {
+                    if (!torrents[record.id]) {
+                        store.remove(record);
+                        delete this.torrents[record.id];
+                    }
+                }, this);
+            }
             store.commitChanges();
 
             var sortState = store.getSortState();

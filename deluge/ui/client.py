@@ -9,13 +9,12 @@
 
 import logging
 import subprocess
-import sys
 
 from twisted.internet import defer, reactor, ssl
 from twisted.internet.protocol import ClientFactory
 
 from deluge import error
-from deluge.common import get_localhost_auth, get_version
+from deluge.common import VersionSplit, get_localhost_auth, get_version
 from deluge.decorators import deprecated
 from deluge.transfer import DelugeTransferProtocol
 
@@ -102,7 +101,7 @@ class DelugeRPCProtocol(DelugeTransferProtocol):
             return
         if len(request) < 3:
             log.debug(
-                'Received invalid message: number of items in ' 'response is %s',
+                'Received invalid message: number of items in response is %s',
                 len(request),
             )
             return
@@ -227,6 +226,7 @@ class DelugeRPCClientFactory(ClientFactory):
         self.daemon.host = None
         self.daemon.port = None
         self.daemon.username = None
+        self.daemon.daemon_version = None
         self.daemon.connected = False
 
         if (
@@ -260,6 +260,7 @@ class DaemonSSLProxy(DaemonProxy):
         self.host = None
         self.port = None
         self.username = None
+        self.daemon_version = None
         self.authentication_level = 0
 
         self.connected = False
@@ -389,7 +390,7 @@ class DaemonSSLProxy(DaemonProxy):
         log.debug('__on_connect called')
 
         def on_info(daemon_info):
-            self.daemon_info = daemon_info
+            self.daemon_version = daemon_info
             log.debug('Got info from daemon: %s', daemon_info)
             self.daemon_info_deferred.callback(daemon_info)
 
@@ -579,6 +580,10 @@ class Client:
         :returns: a Deferred object that will be called once the connection
             has been established or fails
         """
+        if isinstance(self._daemon_proxy, DaemonSSLProxy) and self.connected():
+            # Replaced, not lost: an open old proxy keeps receiving daemon events.
+            self._daemon_proxy.set_disconnect_callback(None)
+            self._daemon_proxy.disconnect()
 
         self._daemon_proxy = DaemonSSLProxy(dict(self.__event_handlers))
         self._daemon_proxy.set_disconnect_callback(self.__on_disconnect)
@@ -665,10 +670,8 @@ class Client:
             bool: True is successfully started the daemon, False otherwise.
 
         """
-        # subprocess.popen does not work with unicode args (with non-ascii characters) on windows
-        config = config.encode(sys.getfilesystemencoding())
         try:
-            subprocess.Popen(['deluged', '--port=%s' % port, b'--config=%s' % config])
+            subprocess.Popen(['deluged', f'--port={port}', f'--config={config}'])
         except OSError as ex:
             from errno import ENOENT
 
@@ -715,7 +718,7 @@ class Client:
     @deprecated
     def is_classicmode(self):
         """Deprecated: Use is_standalone"""
-        self.is_standalone()
+        return self.is_standalone()
 
     def connected(self):
         """
@@ -740,6 +743,26 @@ class Client:
             )
 
         return None
+
+    @property
+    def daemon_version(self) -> str:
+        """Get the connected daemon version
+
+        Returns:
+            The daemon version
+        """
+        return self._daemon_proxy.daemon_version if self.connected() else ''
+
+    def daemon_version_check_min(self, min_version=get_version()) -> bool:
+        """Check connected daemon against a minimum version.
+
+        Returns:
+            If connected daemon meets minimum version requirement.
+        """
+        if not (self.daemon_version and min_version):
+            return False
+
+        return VersionSplit(self.daemon_version) >= VersionSplit(min_version)
 
     def register_event_handler(self, event, handler):
         """

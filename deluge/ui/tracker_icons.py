@@ -14,7 +14,8 @@ from urllib.parse import urljoin, urlparse
 
 from twisted.internet import defer, threads
 from twisted.python.failure import Failure
-from twisted.web.resource import ForbiddenResource, NoResource
+from twisted.web import http
+from twisted.web.error import Error as WebError
 
 from deluge.component import Component
 from deluge.configmanager import get_config_dir
@@ -60,6 +61,8 @@ class TrackerIcon:
         :returns: whether or not they're equal
         :rtype: boolean
         """
+        if not isinstance(other, TrackerIcon):
+            return NotImplemented
         return (
             os.path.samefile(self.filename, other.filename)
             or self.get_mimetype() == other.get_mimetype()
@@ -422,7 +425,11 @@ class TrackerIcons(Component):
         error_msg = f.getErrorMessage()
         log.debug('Error downloading icon from %s: %s', host, error_msg)
         d = f
-        if f.check(NoResource, ForbiddenResource) and icons:
+        if (
+            f.check(WebError)
+            and int(f.value.status) in (http.NOT_FOUND, http.FORBIDDEN)
+            and icons
+        ):
             d = self.download_icon(icons, host)
         elif f.check(NoIconsError):
             # No icons, try favicon.ico as an act of desperation
@@ -461,15 +468,12 @@ class TrackerIcons(Component):
         # Requires Pillow(PIL) to resize.
         if icon and Image:
             filename = icon.get_filename()
-            remove_old = False
             with Image.open(filename) as img:
+                new_filename = os.path.splitext(filename)[0] + '.png'
                 if img.size > (16, 16):
-                    new_filename = filename.rpartition('.')[0] + '.png'
-                    img = img.resize((16, 16), Image.ANTIALIAS)
-                    img.save(new_filename)
-                    if new_filename != filename:
-                        remove_old = True
-            if remove_old:
+                    img = img.resize((16, 16), Image.Resampling.LANCZOS)
+                img.save(new_filename)
+            if new_filename != filename:
                 os.remove(filename)
                 icon = TrackerIcon(new_filename)
         return icon

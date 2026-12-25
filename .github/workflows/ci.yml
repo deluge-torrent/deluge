@@ -6,29 +6,46 @@ on:
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+    inputs:
+      core-dump:
+        description: "Set to 1 to enable retrieving core dump from crashes"
+        default: "0"
 
 env:
-  SETUPTOOLS_ENABLE_FEATURES: "legacy-editable"
+  # Install exactly what uv.lock says and fail if it is out of date.
+  UV_LOCKED: true
+  # Only the groups named in the sync command, not the project defaults (dev).
+  UV_NO_DEFAULT_GROUPS: true
+  # uv run uses the synced environment as is, without syncing or touching the lock.
+  UV_NO_SYNC: true
 
 jobs:
   test-linux:
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
     strategy:
       matrix:
-        python-version: ["3.7", "3.10"]
+        python-version: ["3.10", "3.13"]
+        libtorrent-version: ["latest"]
+        include:
+          - python-version: "3.10"
+            libtorrent-version: "1.2.19"
+          - python-version: "3.10"
+            libtorrent-version: "2.0.5"
+          - python-version: "3.10"
+            libtorrent-version: "2.0.11"
 
     steps:
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Set up Python
-        uses: actions/setup-python@v2
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
         with:
+          enable-cache: true
           python-version: ${{ matrix.python-version }}
-          cache: "pip"
-          cache-dependency-path: "requirements*.txt"
 
       - name: Sets env var for security
         if: (github.event_name == 'pull_request' && contains(github.event.pull_request.body, 'security_test')) || (github.event_name == 'push' && contains(github.event.head_commit.message, 'security_test'))
@@ -36,9 +53,12 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install --upgrade pip wheel
-          pip install -r requirements.txt -r requirements-tests.txt
-          pip install -e .
+          uv sync --group tests --extra all
+
+      - name: Override libtorrent version
+        if: matrix.libtorrent-version != 'latest'
+        run: |
+          uv pip install "libtorrent==${{ matrix.libtorrent-version }}"
 
       - name: Install security dependencies
         if: contains(env.SECURITY_TESTS, 'True')
@@ -49,18 +69,21 @@ jobs:
           TESTSSL_VER: 3.0.6
           TESTSSL_URL: https://codeload.github.com/drwetter/testssl.sh/tar.gz/refs/tags/v
 
-      - name: Setup core dump directory
+      - name: Setup core dump catch and store
+        if: github.event.inputs.core-dump == '1'
         run: |
           sudo mkdir /cores/ && sudo chmod 777 /cores/
           echo "/cores/%E.%p" | sudo tee /proc/sys/kernel/core_pattern
+          ulimit -c unlimited
+          sudo apt install glibc-tools
+          echo "DEBUG_PREFIX=catchsegv python -X dev -m" >> $GITHUB_ENV
 
       - name: Test with pytest
         run: |
-          ulimit -c unlimited  # Enable core dumps to be captured
-          python -c 'from deluge._libtorrent import lt; print(lt.__version__)';
-          catchsegv python -X dev -m pytest -v -m "not (todo or gtkui)" deluge
+          uv run python -c 'from deluge._libtorrent import lt; print(lt.__version__)';
+          uv run $DEBUG_PREFIX pytest -v -m "not (todo or gtkui or internet)" deluge
 
-      - uses: actions/upload-artifact@v2
+      - uses: actions/upload-artifact@v4
         # capture all crashes as build artifacts
         if: failure()
         with:
@@ -68,31 +91,45 @@ jobs:
           path: /cores
 
   test-windows:
-    runs-on: windows-2019
+    runs-on: windows-2022
+    timeout-minutes: 10
     strategy:
       matrix:
-        python-version: ["3.7", "3.10"]
+        python-version: ["3.10"]
 
     steps:
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Set up Python
-        uses: actions/setup-python@v2
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
         with:
+          enable-cache: true
           python-version: ${{ matrix.python-version }}
-          cache: "pip"
-          cache-dependency-path: "requirements*.txt"
 
       - name: Install dependencies
         run: |
-          pip install --upgrade pip wheel
-          pip install -r requirements.txt -r requirements-tests.txt
-          pip install -e .
+          uv sync --group tests --extra all
+
+      - name: Install OpenSSL
+        run: |
+          choco install openssl.light --version=1.1.1.20181020
+
+      - name: Patch Twisted
+        shell: bash
+        run: |
+          # Find the site-packages where Twisted source installed
+          SITE_PACKAGES=$(uv run python -c "import sysconfig; print(sysconfig.get_path('purelib'))")
+          echo "Site packages at: $SITE_PACKAGES"
+
+          cd "$SITE_PACKAGES"
+          patch -p1 < "$GITHUB_WORKSPACE/.github/patches/twisted-glib-windows.patch"
+
+          echo "Patch applied successfully"
 
       - name: Test with pytest
         run: |
-          python -c 'import libtorrent as lt; print(lt.__version__)';
-          pytest -v -m "not (todo or gtkui or security)" deluge
+          uv run python -c 'import libtorrent as lt; print(lt.__version__)';
+          uv run pytest -v -m "not (todo or gtkui or security or internet)" deluge

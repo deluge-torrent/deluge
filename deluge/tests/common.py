@@ -9,6 +9,7 @@
 import os
 import sys
 import traceback
+from pathlib import Path
 
 import pytest
 from twisted.internet import defer, protocol, reactor
@@ -50,21 +51,6 @@ def todo_test(caller):
     pytest.skip(f'TODO: {filename}:{funcname}')
 
 
-def add_watchdog(deferred, timeout=0.05, message=None):
-    def callback(value):
-        if not watchdog.called and not watchdog.cancelled:
-            watchdog.cancel()
-        if not deferred.called:
-            if message:
-                print(message)
-            deferred.cancel()
-        return value
-
-    deferred.addBoth(callback)
-    watchdog = reactor.callLater(timeout, defer.Deferred.addTimeout, deferred)
-    return watchdog
-
-
 class ReactorOverride:
     """Class used to patch reactor while running unit tests
     to avoid starting and stopping the twisted reactor
@@ -96,6 +82,7 @@ class ProcessOutputHandler(protocol.ProcessProtocol):
         logfile=None,
         print_stdout=True,
         print_stderr=True,
+        **kwargs,
     ):
         """Executes a script and handle the process' output to stdout and stderr.
 
@@ -118,7 +105,7 @@ class ProcessOutputHandler(protocol.ProcessProtocol):
         self.print_stderr = print_stderr
         self.quit_d = None
         self.killed = False
-        self.watchdogs = []
+        self.options = kwargs
 
     def connectionMade(self):  # NOQA: N802
         self.transport.write(self.script)
@@ -141,7 +128,6 @@ class ProcessOutputHandler(protocol.ProcessProtocol):
         if self.killed:
             return
         self.killed = True
-        self._kill_watchdogs()
         self.quit_d = Deferred()
         shutdown = self.shutdown_func()
         shutdown.addTimeout(5, reactor)
@@ -152,20 +138,19 @@ class ProcessOutputHandler(protocol.ProcessProtocol):
         result = yield self.quit_d
         return result
 
-    def _kill_watchdogs(self):
-        """Cancel all watchdogs"""
-        for w in self.watchdogs:
-            if not w.called and not w.cancelled:
-                w.cancel()
-
-    def processEnded(self, status):  # NOQA: N802
+    def processEnded(self, reason):  # NOQA: N802
         self.transport.loseConnection()
         if self.quit_d is None:
             return
-        if status.value.exitCode == 0:
+        # Pending triggers can no longer fire. Cancelling also stops their timeouts.
+        for c in self.callbacks:
+            if not c['deferred'].called:
+                c['deferred'].addErrback(lambda f: f.trap(defer.CancelledError))
+                c['deferred'].cancel()
+        if reason.value.exitCode == 0:
             self.quit_d.callback(True)
         else:
-            self.quit_d.errback(status)
+            self.quit_d.errback(reason)
 
     def check_callbacks(self, data, cb_type='stdout'):
         ret = False
@@ -215,12 +200,11 @@ def start_core(
     listen_port=58900,
     logfile=None,
     timeout=10,
-    timeout_msg=None,
     custom_script='',
     print_stdout=True,
     print_stderr=True,
     extra_callbacks=None,
-    config_directory='',
+    config_dir: Path = Path(),
 ):
     """Start the deluge core as a daemon.
 
@@ -228,7 +212,6 @@ def start_core(
         listen_port (int, optional): The port the daemon listens for client connections.
         logfile (str, optional): Logfile name to write the output from the process.
         timeout (int): If none of the callbacks have been triggered before the timeout, the process is killed.
-        timeout_msg (str): The message to print when the timeout expires.
         custom_script (str): Extra python code to insert into the daemon process script.
         print_stderr (bool): If the output from the process' stderr should be printed to stdout.
         print_stdout (bool): If the output from the process' stdout should be printed to stdout.
@@ -261,7 +244,7 @@ except Exception:
     import traceback
     sys.stderr.write('Exception raised:\\n %%s' %% traceback.format_exc())
 """ % {
-        'dir': config_directory.as_posix(),
+        'dir': config_dir.as_posix(),
         'port': listen_port,
         'script': custom_script,
     }
@@ -299,6 +282,9 @@ except Exception:
     @defer.inlineCallbacks
     def shutdown_daemon():
         username, password = get_localhost_auth()
+        if not (username and password):
+            raise ValueError('No localhost username or password found')
+
         client = Client()
         yield client.connect(
             'localhost', listen_port, username=username, password=password
@@ -306,13 +292,26 @@ except Exception:
         yield client.daemon.shutdown()
 
     process_protocol = start_process(
-        daemon_script, shutdown_daemon, callbacks, logfile, print_stdout, print_stderr
+        daemon_script,
+        shutdown_daemon,
+        callbacks,
+        logfile,
+        print_stdout,
+        print_stderr,
+        listen_port=listen_port,
+        config_dir=config_dir,
     )
     return default_core_cb['deferred'], process_protocol
 
 
 def start_process(
-    script, shutdown_func, callbacks, logfile=None, print_stdout=True, print_stderr=True
+    script,
+    shutdown_func,
+    callbacks,
+    logfile=None,
+    print_stdout=True,
+    print_stderr=True,
+    **kwargs,
 ):
     """
     Starts an external python process which executes the given script.
@@ -324,6 +323,7 @@ def start_process(
         logfile (str, optional): Logfile name to write the output from the process.
         print_stderr (bool): If the output from the process' stderr should be printed to stdout.
         print_stdout (bool): If the output from the process' stdout should be printed to stdout.
+        **kwargs: Additional options that will be stored in the instance's options attribute.
 
     Returns:
         ProcessOutputHandler: The handler for the process's output.
@@ -347,15 +347,13 @@ def start_process(
         logfile,
         print_stdout,
         print_stderr,
+        **kwargs,
     )
 
     # Add timeouts to deferreds
     for c in callbacks:
         if 'timeout' in c:
-            w = add_watchdog(
-                c['deferred'], timeout=c['timeout'], message=c.get('timeout_msg', None)
-            )
-            process_protocol.watchdogs.append(w)
+            c['deferred'].addTimeout(c['timeout'], reactor)
 
     reactor.spawnProcess(
         process_protocol, sys.executable, args=[sys.executable], path=cwd

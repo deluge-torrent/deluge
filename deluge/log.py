@@ -8,11 +8,13 @@
 #
 
 """Logging functions"""
+
 import inspect
 import logging
 import logging.handlers
 import os
 import sys
+import warnings
 
 from incremental import Version
 from twisted import version as twisted_version
@@ -20,6 +22,7 @@ from twisted.internet import defer
 from twisted.python.log import PythonLoggingObserver
 
 from deluge import common
+from deluge.decorators import DelugeDeprecationWarning
 
 __all__ = ('setup_logger', 'set_logger_level', 'get_plugin_logger', 'LOG')
 
@@ -156,8 +159,6 @@ def setup_logger(
     else:
         handler = logging.StreamHandler(stream=output_stream)
 
-    handler.setLevel(level)
-
     formatter = logging.Formatter(
         DEFAULT_LOGGING_FORMAT % MAX_LOGGER_NAME_LENGTH, datefmt='%H:%M:%S'
     )
@@ -172,6 +173,10 @@ def setup_logger(
     else:
         root_logger.addHandler(handler)
     root_logger.setLevel(level)
+
+    # Send warnings to the log instead of stderr, and show only Deluge's own deprecations.
+    logging.captureWarnings(True)
+    warnings.filterwarnings('default', category=DelugeDeprecationWarning)
 
     # Issue fixed in Twisted 18.9.0 https://twistedmatrix.com/trac/ticket/7927
     if twisted_observer and twisted_version < Version('Twisted', 18, 9, 0):
@@ -200,11 +205,7 @@ class TwistedLoggingObserver(PythonLoggingObserver):
             )
             return
 
-        try:
-            PythonLoggingObserver.emit(self, event_dict)
-        except TypeError:
-            # Ignore logging args problem with Python 3.8 and Twisted <= 19
-            pass
+        PythonLoggingObserver.emit(self, event_dict)
 
 
 def tweak_logging_levels():
@@ -260,8 +261,6 @@ def set_logger_level(level, logger_name=None):
 
 
 def get_plugin_logger(logger_name):
-    import warnings
-
     stack = inspect.stack()
     stack.pop(0)  # The logging call from this module
     module_stack = stack.pop(0)  # The module that called the log function
@@ -270,7 +269,7 @@ def get_plugin_logger(logger_name):
     caller_module_name = getattr(caller_module, '__name__', '')
     warnings.warn_explicit(
         DEPRECATION_WARNING,
-        DeprecationWarning,
+        DelugeDeprecationWarning,
         module_stack[1],
         module_stack[2],
         caller_module_name,
@@ -307,8 +306,6 @@ Triggering code:
 
 class _BackwardsCompatibleLOG:
     def __getattribute__(self, name):
-        import warnings
-
         logger_name = 'deluge'
         stack = inspect.stack()
         stack.pop(0)  # The logging call from this module
@@ -318,7 +315,7 @@ class _BackwardsCompatibleLOG:
         caller_module_name = getattr(caller_module, '__name__', '')
         warnings.warn_explicit(
             DEPRECATION_WARNING,
-            DeprecationWarning,
+            DelugeDeprecationWarning,
             module_stack[1],
             module_stack[2],
             caller_module_name,

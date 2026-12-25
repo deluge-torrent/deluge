@@ -18,6 +18,7 @@ from twisted.web.http import Request
 import deluge.common
 import deluge.ui.web.auth
 import deluge.ui.web.json_api
+from deluge.conftest import _get_free_port
 from deluge.error import DelugeError
 from deluge.ui.web.auth import Auth
 from deluge.ui.web.json_api import JSON, JSONException
@@ -33,7 +34,7 @@ class TestJSON:
     async def test_get_remote_methods(self):
         json = JSON()
         methods = await json.get_remote_methods()
-        assert type(methods) == tuple
+        assert isinstance(methods, tuple)
         assert len(methods) > 0
 
     def test_render_fail_disconnected(self):
@@ -178,7 +179,7 @@ class TestRPCRaiseDelugeErrorJSON:
 
 class TestJSONRequestFailed(WebServerMockBase):
     @pytest_twisted.async_yield_fixture(autouse=True)
-    async def set_up(self, config_dir):
+    async def daemon(self, config_dir):
         custom_script = """
     from deluge.error import DelugeError
     from deluge.core.rpcserver import export
@@ -212,17 +213,18 @@ class TestJSONRequestFailed(WebServerMockBase):
             assert 'in test_raise_error' in daemon.stderr_out
 
         d, daemon = common.start_core(
+            listen_port=_get_free_port(),
             custom_script=custom_script,
             print_stdout=True,
             print_stderr=False,
             timeout=5,
             extra_callbacks=[extra_callback],
-            config_directory=config_dir,
+            config_dir=config_dir,
         )
         extra_callback['deferred'].addCallback(on_test_raise, daemon)
 
         await d
-        yield
+        yield daemon
         await daemon.kill()
 
     @pytest_twisted.inlineCallbacks

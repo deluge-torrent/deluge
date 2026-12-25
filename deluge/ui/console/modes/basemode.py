@@ -11,7 +11,6 @@ import logging
 import signal
 import struct
 import sys
-from typing import Tuple
 
 import deluge.component as component
 import deluge.ui.console.utils.colors as colors
@@ -70,7 +69,7 @@ class TermResizeHandler:
             log.debug('TermResize unavailable, no SIGWINCH signal on Windows: %s', ex)
 
     @staticmethod
-    def get_window_size(fd: int = 0) -> Tuple[int, int]:
+    def get_window_size(fd: int = 0) -> tuple[int, int]:
         """Return the tty window size as row, col."""
         return struct.unpack('4h', ioctl(fd, TIOCGWINSZ, b'\x00' * 8))[0:2]
 
@@ -221,7 +220,7 @@ class BaseMode(CursesStdIO, component.Component):
         # We wrap this function to catch exceptions and shutdown the mainloop
         try:
             self.read_input()
-        except Exception as ex:  # pylint: disable=broad-except
+        except Exception as ex:
             log.exception(ex)
 
     def read_input(self):
@@ -236,7 +235,6 @@ class BaseMode(CursesStdIO, component.Component):
         curses.nocbreak()
         self.stdscr.keypad(0)
         curses.echo()
-        curses.endwin()
 
 
 def add_string(
