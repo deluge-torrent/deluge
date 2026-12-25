@@ -580,7 +580,23 @@ class Core(component.Component):
              InvalidTorrentError: If the torrent ID does not exist in the session.
         """
         log.debug('Removing torrent %s from the core.', torrent_id)
+        self._require_torrent_access([torrent_id])
         return self.torrentmanager.remove(torrent_id, remove_data)
+
+    def _require_torrent_access(self, torrent_ids):
+        """Check access before an RPC reads or changes specific torrents."""
+        rpcserver = component.get('RPCServer')
+        if rpcserver.get_session_auth_level() == AUTH_LEVEL_ADMIN:
+            return
+
+        user = rpcserver.get_session_user()
+        for torrent_id in torrent_ids:
+            torrent = self.torrentmanager.torrents.get(torrent_id)
+            if torrent is None:
+                raise InvalidTorrentError('torrent_id is not in session')
+            status = torrent.get_status(['owner', 'shared'])
+            if status['owner'] != user and not status['shared']:
+                raise InvalidTorrentError('torrent_id is not in session')
 
     @export
     def remove_torrents(
@@ -599,10 +615,18 @@ class Core(component.Component):
             [('<torrent_id>', 'Error removing torrent')]
         """
         log.info('Removing %d torrents from core.', len(torrent_ids))
+        errors = []
+        allowed_ids = []
+        for torrent_id in torrent_ids:
+            try:
+                self._require_torrent_access([torrent_id])
+            except InvalidTorrentError as ex:
+                errors.append((torrent_id, str(ex)))
+            else:
+                allowed_ids.append(torrent_id)
 
         def do_remove_torrents():
-            errors = []
-            for torrent_id in torrent_ids:
+            for torrent_id in allowed_ids:
                 try:
                     self.torrentmanager.remove(
                         torrent_id, remove_data=remove_data, save_state=False
@@ -653,6 +677,7 @@ class Core(component.Component):
     @export
     def force_reannounce(self, torrent_ids: list[str]) -> None:
         log.debug('Forcing reannouncment to: %s', torrent_ids)
+        self._require_torrent_access(torrent_ids)
         for torrent_id in torrent_ids:
             self.torrentmanager[torrent_id].force_reannounce()
 
@@ -663,6 +688,7 @@ class Core(component.Component):
         if not isinstance(torrent_id, str):
             self.pause_torrents(torrent_id)
         else:
+            self._require_torrent_access([torrent_id])
             self.torrentmanager[torrent_id].pause()
 
     @export
@@ -670,12 +696,14 @@ class Core(component.Component):
         """Pauses a list of torrents"""
         if not torrent_ids:
             torrent_ids = self.torrentmanager.get_torrent_list()
+        self._require_torrent_access(torrent_ids)
         for torrent_id in torrent_ids:
             self.pause_torrent(torrent_id)
 
     @export
     def connect_peer(self, torrent_id: str, ip: str, port: int):
         log.debug('adding peer %s to %s', ip, torrent_id)
+        self._require_torrent_access([torrent_id])
         if not self.torrentmanager[torrent_id].connect_peer(ip, port):
             log.warning('Error adding peer %s:%s to %s', ip, port, torrent_id)
 
@@ -692,6 +720,7 @@ class Core(component.Component):
         Set the SSL certificates used to connect to SSL peers of the given torrent.
         """
         log.debug('adding ssl certificate to %s', torrent_id)
+        self._require_torrent_access([torrent_id])
         if save_to_disk:
             (
                 crt_file,
@@ -733,6 +762,7 @@ class Core(component.Component):
     @export
     def move_storage(self, torrent_ids: list[str], dest: str):
         log.debug('Moving storage %s to %s', torrent_ids, dest)
+        self._require_torrent_access(torrent_ids)
         for torrent_id in torrent_ids:
             if not self.torrentmanager[torrent_id].move_storage(dest):
                 log.warning('Error moving torrent %s to %s', torrent_id, dest)
@@ -765,6 +795,7 @@ class Core(component.Component):
         if not isinstance(torrent_id, str):
             self.resume_torrents(torrent_id)
         else:
+            self._require_torrent_access([torrent_id])
             self.torrentmanager[torrent_id].resume()
 
     @export
@@ -772,6 +803,7 @@ class Core(component.Component):
         """Resumes a list of torrents"""
         if not torrent_ids:
             torrent_ids = self.torrentmanager.get_torrent_list()
+        self._require_torrent_access(torrent_ids)
         for torrent_id in torrent_ids:
             self.resume_torrent(torrent_id)
 
@@ -806,6 +838,8 @@ class Core(component.Component):
     def get_torrent_status(
         self, torrent_id: str, keys: list[str], diff: bool = False
     ) -> dict:
+        if torrent_id not in self.torrentmanager.get_torrent_list():
+            return {}
         torrent_keys, plugin_keys = self.torrentmanager.separate_keys(
             keys, [torrent_id]
         )
@@ -942,6 +976,7 @@ class Core(component.Component):
     @export
     def force_recheck(self, torrent_ids: list[str]) -> None:
         """Forces a data recheck on torrent_ids"""
+        self._require_torrent_access(torrent_ids)
         for torrent_id in torrent_ids:
             self.torrentmanager[torrent_id].force_recheck()
 
@@ -962,6 +997,7 @@ class Core(component.Component):
         if isinstance(torrent_ids, str):
             torrent_ids = [torrent_ids]
 
+        self._require_torrent_access(torrent_ids)
         for torrent_id in torrent_ids:
             self.torrentmanager[torrent_id].set_options(options)
 
@@ -970,10 +1006,12 @@ class Core(component.Component):
         self, torrent_id: str, trackers: list[dict[str, Any]]
     ) -> None:
         """Sets a torrents tracker list. trackers will be ``[{"url", "tier"}]``"""
+        self._require_torrent_access([torrent_id])
         return self.torrentmanager[torrent_id].set_trackers(trackers)
 
     @export
     def get_magnet_uri(self, torrent_id: str) -> str:
+        self._require_torrent_access([torrent_id])
         return self.torrentmanager[torrent_id].get_magnet_uri()
 
     @deprecated
@@ -1180,6 +1218,7 @@ class Core(component.Component):
         """
         if torrent_id not in self.torrentmanager.torrents:
             raise InvalidTorrentError('torrent_id is not in session')
+        self._require_torrent_access([torrent_id])
 
         def rename():
             self.torrentmanager[torrent_id].rename_files(filenames)
@@ -1204,12 +1243,14 @@ class Core(component.Component):
         """
         if torrent_id not in self.torrentmanager.torrents:
             raise InvalidTorrentError('torrent_id is not in session')
+        self._require_torrent_access([torrent_id])
 
         return self.torrentmanager[torrent_id].rename_folder(folder, new_folder)
 
     @export
     def queue_top(self, torrent_ids: list[str]) -> None:
         log.debug('Attempting to queue %s to top', torrent_ids)
+        self._require_torrent_access(torrent_ids)
         # torrent_ids must be sorted in reverse before moving to preserve order
         for torrent_id in sorted(
             torrent_ids, key=self.torrentmanager.get_queue_position, reverse=True
@@ -1224,6 +1265,7 @@ class Core(component.Component):
     @export
     def queue_up(self, torrent_ids: list[str]) -> None:
         log.debug('Attempting to queue %s to up', torrent_ids)
+        self._require_torrent_access(torrent_ids)
         torrents = (
             (self.torrentmanager.get_queue_position(torrent_id), torrent_id)
             for torrent_id in torrent_ids
@@ -1249,6 +1291,7 @@ class Core(component.Component):
     @export
     def queue_down(self, torrent_ids: list[str]) -> None:
         log.debug('Attempting to queue %s to down', torrent_ids)
+        self._require_torrent_access(torrent_ids)
         torrents = (
             (self.torrentmanager.get_queue_position(torrent_id), torrent_id)
             for torrent_id in torrent_ids
@@ -1274,6 +1317,7 @@ class Core(component.Component):
     @export
     def queue_bottom(self, torrent_ids: list[str]) -> None:
         log.debug('Attempting to queue %s to bottom', torrent_ids)
+        self._require_torrent_access(torrent_ids)
         # torrent_ids must be sorted before moving to preserve order
         for torrent_id in sorted(
             torrent_ids, key=self.torrentmanager.get_queue_position

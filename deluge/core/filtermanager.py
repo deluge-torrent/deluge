@@ -136,7 +136,12 @@ class FilterManager(component.Component):
 
         # Optimized filter for id
         if 'id' in filter_dict:
-            torrent_ids = list(filter_dict['id'])
+            accessible_ids = set(self.torrents.get_torrent_list())
+            torrent_ids = [
+                torrent_id
+                for torrent_id in filter_dict['id']
+                if torrent_id in accessible_ids
+            ]
             del filter_dict['id']
         else:
             torrent_ids = self.torrents.get_torrent_list()
