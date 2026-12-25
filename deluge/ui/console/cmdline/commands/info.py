@@ -7,6 +7,7 @@
 # See LICENSE for more details.
 #
 
+import os.path
 from os.path import sep as dirsep
 
 import deluge.component as component
@@ -187,7 +188,13 @@ class Command(BaseCommand):
                 key=lambda x: x[1].get(sort_key),
                 reverse=sort_reverse,
             ):
-                self.show_info(key, status[key], options.verbose, options.detailed, options.onlyfiles)
+                self.show_info(
+                    key,
+                    status[key],
+                    options.verbose,
+                    options.detailed,
+                    options.onlyfiles,
+                )
 
         def on_torrents_status_fail(reason):
             self.console.write('{!error!}Error getting torrent info: %s' % reason)
@@ -324,7 +331,9 @@ class Command(BaseCommand):
 
             self.console.write(s[:-1])
 
-    def show_info(self, torrent_id, status, verbose=False, detailed=False, onlyfiles=False):
+    def show_info(
+        self, torrent_id, status, verbose=False, detailed=False, onlyfiles=False
+    ):
         """
         Writes out the torrents information to the screen.
 
@@ -340,8 +349,10 @@ class Command(BaseCommand):
         sep = ' '
 
         if onlyfiles:
-            for index, torrent_file in enumerate(status['files']):
-                self.console.write(status['download_location'] + "/" + torrent_file['path'])
+            for torrent_file in status['files']:
+                self.console.write(
+                    os.path.join(status['download_location'], torrent_file['path'])
+                )
         elif verbose or detailed:
             self.console.write('{!info!}Name: {!input!}%s' % (status['name']))
             self.console.write('{!info!}ID: {!input!}%s' % (torrent_id))
