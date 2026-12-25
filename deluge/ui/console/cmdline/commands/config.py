@@ -126,7 +126,11 @@ class Command(BaseCommand):
                 )
                 return
 
-        def on_set_config(result):
+        def on_set_config(errors):
+            # Older daemons do not validate the config and return None.
+            if errors:
+                self.console.write('{!error!}%s' % errors[key])
+                return
             self.console.write('{!success!}Configuration value successfully updated.')
 
         self.console.write(f'Setting "{key}" to: {val!r}')

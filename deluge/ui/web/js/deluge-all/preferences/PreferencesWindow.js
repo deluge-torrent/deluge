@@ -200,8 +200,28 @@ Deluge.preferences.PreferencesWindow = Ext.extend(Ext.Window, {
     },
 
     // private
-    onSetConfig: function () {
+    onSetConfig: function (errors) {
         this.getOptionsManager().commit();
+        // Older daemons do not validate the config and return null.
+        if (Ext.isObjectEmpty(errors)) return;
+
+        var messages = [];
+        for (var key in errors) {
+            messages.push(Ext.util.Format.htmlEncode(errors[key]));
+        }
+        Ext.MessageBox.show({
+            title: _('Error'),
+            msg: messages.join('<br/>'),
+            buttons: Ext.MessageBox.OK,
+            modal: false,
+            icon: Ext.MessageBox.ERROR,
+            iconCls: 'x-deluge-icon-error',
+        });
+        // Replace the invalid values with the ones still used by the daemon.
+        deluge.client.core.get_config({
+            success: this.onGotConfig,
+            scope: this,
+        });
     },
 
     // private
