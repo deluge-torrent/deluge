@@ -36,10 +36,6 @@ for i in (0xFFFE, 0xFFFF):
     noncharacter_translate[i] = ord('-')
 
 
-def gmtime():
-    return time.mktime(time.gmtime())
-
-
 def dummy(*v):
     pass
 
@@ -98,8 +94,9 @@ def make_meta_file_content(
     created_by=None,
     trackers=None,
     torrent_format=TorrentFormat.V1,
+    ca_cert=None,
 ):
-    data = {'creation date': int(gmtime())}
+    data = {'creation date': int(time.time())}
     if url:
         data['announce'] = url.strip()
 
@@ -121,6 +118,7 @@ def make_meta_file_content(
         content_type,
         private,
         torrent_format,
+        ca_cert,
     )
 
     # check_info(info)
@@ -266,15 +264,27 @@ def makeinfo_lt(
     if not name:
         name = os.path.split(path)[1]
 
-    fs = lt.file_storage()
-    if os.path.isfile(path):
-        lt.add_files(fs, path)
+    if hasattr(lt, 'list_files') and hasattr(lt, 'create_file_entry'):
+        if os.path.isfile(path):
+            files = lt.list_files(path)
+        else:
+            files = [
+                lt.create_file_entry(os.path.join(name, *p), os.path.getsize(f))
+                for p, f in subfiles(path)
+            ]
+        torrent = lt.create_torrent(
+            files, piece_size=piece_length, flags=torrent_format.to_lt_flag()
+        )
     else:
-        for p, f in subfiles(path):
-            fs.add_file(os.path.join(name, *p), os.path.getsize(f))
-    torrent = lt.create_torrent(
-        fs, piece_size=piece_length, flags=torrent_format.to_lt_flag()
-    )
+        fs = lt.file_storage()
+        if os.path.isfile(path):
+            lt.add_files(fs, path)
+        else:
+            for p, f in subfiles(path):
+                fs.add_file(os.path.join(name, *p), os.path.getsize(f))
+        torrent = lt.create_torrent(
+            fs, piece_size=piece_length, flags=torrent_format.to_lt_flag()
+        )
 
     lt.set_piece_hashes(torrent, os.path.dirname(path))
     torrent.set_priv(private)
@@ -294,6 +304,7 @@ def makeinfo(
     content_type=None,
     private=False,
     torrent_format=TorrentFormat.V1,
+    ca_cert=None,
 ):
     # HEREDAVE. If path is directory, how do we assign content type?
 
@@ -443,6 +454,8 @@ def makeinfo(
                 b'file tree': file_tree,
             }
         )
+    if ca_cert:
+        info[b'ssl-cert'] = ca_cert
     return info, piece_layers if torrent_format.includes_v2() else None
 
 

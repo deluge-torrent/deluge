@@ -1,5 +1,95 @@
 [build-system]
-requires = ["setuptools", "wheel"]
+requires = ["setuptools>=77", "setuptools-scm>=7.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deluge"
+description = "BitTorrent Client"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "AUTHORS"]
+requires-python = ">=3.10"
+authors = [{ name = "Deluge Team" }]
+maintainers = [{ name = "Calum Lind", email = "calumlind+deluge@gmail.com" }]
+keywords = ["torrent", "bittorrent", "p2p", "fileshare", "filesharing"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Environment :: X11 Applications :: GTK",
+    "Framework :: Twisted",
+    "Intended Audience :: End Users/Desktop",
+    "Programming Language :: Python",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX",
+    "Topic :: Internet",
+]
+# version from setuptools_scm; entry points from setup.py (conditional Windows debug scripts).
+dynamic = [
+    "version",
+    "scripts",
+    "gui-scripts",
+    "entry-points",
+]
+dependencies = [
+    "twisted[tls]>=22.1.0",
+    "rencode",
+    "cryptography",
+    "mako",
+    "pywin32; sys_platform == 'win32'",
+    "certifi; sys_platform == 'win32'",
+    "zope.interface>=5.4",
+]
+
+[project.urls]
+Homepage = "https://deluge-torrent.org"
+"GitHub (mirror)" = "https://github.com/deluge-torrent/deluge"
+Sourcecode = "https://git.deluge-torrent.org/deluge"
+Issues = "https://dev.deluge-torrent.org/report/1"
+Discussion = "https://forum.deluge-torrent.org"
+Documentation = "https://deluge.readthedocs.io"
+
+[project.optional-dependencies]
+all = [
+    "setproctitle",
+    "pillow",
+    "chardet",
+    "ifaddr>=0.2.0",
+    "distro; 'linux' in sys_platform or 'bsd' in sys_platform",
+    "pygeoip",
+    "windows-curses; sys_platform == 'win32'",
+]
+
+[dependency-groups]
+# libtorrent is usually provided by the system, so it is not a project dependency.
+libtorrent = ["libtorrent>=1.2.0"]
+tests = [
+    { include-group = "libtorrent" },
+    "pytest",
+    "pytest-twisted",
+    "pytest-cov",
+    "pytest-rerunfailures",
+    "pre-commit",
+    "setuptools",
+]
+docs = [
+    "sphinx==7.2.*",
+    "myst-parser==2.0.*",
+    "sphinx_rtd_theme==2.0.*",
+    "sphinxcontrib-spelling==8.0.*",
+    "sphinx-autodoc-typehints==1.25.*",
+]
+dev = [
+    { include-group = "tests" },
+    { include-group = "docs" },
+    "sphinx-autobuild",
+    "tox",
+    "rjsmin",
+]
+
+[tool.uv]
+default-groups = ["dev"]
 
 [tool.pytest.ini_options]
 # Dump tracebacks if a test takes longer than X seconds
@@ -17,7 +107,7 @@ markers = [
 filterwarnings = [
     "ignore::DeprecationWarning:gi",
     "ignore::DeprecationWarning:twisted.internet.gireactor",
-    "ignore:twisted.web.resource.*:DeprecationWarning",
+    "ignore:twisted.web.resource.*:DeprecationWarning:twisted\\.web",
     "ignore:Using readBody.*:DeprecationWarning",
     "ignore:resume_data is deprecated.*:DeprecationWarning:deluge.core.alertmanager",
 ]
@@ -26,7 +116,7 @@ filterwarnings = [
 line-length = 88
 builtins = ["_", "_n", "__request__"]
 extend-exclude = ["dist", "build"]
-target-version = "py37"
+target-version = "py310"
 
 [tool.ruff.format]
 # Prefer single quotes over double quotes
@@ -36,7 +126,7 @@ quote-style = "single"
 ignore = [
     "N818", # error-suffix-on-exception-name
     "E501", # Line-too-long, let formatter resolve it
-
+    "UP031", # printf-string-formatting (migrate incrementally)
 ]
 select = [
     "A", # flake8-builtins
@@ -46,7 +136,7 @@ select = [
     "W", # pycodestyle
     "INT", # flake8-gettext
     "I", # isort
-
+    "UP", # pyupgrade
 ]
 
 [tool.ruff.lint.flake8-gettext]
@@ -58,6 +148,14 @@ extend-function-names = ["_n"]
 "deluge/**/gtkui.py" = ["E402"]
 "deluge/plugins/Stats/deluge_stats/graph.py" = ["E402"]
 "deluge/ui/gtk3/*.py" = ["E402"]
+
+[tool.setuptools]
+# Only ship the package_data from setup.py, not every tracked file.
+include-package-data = false
+
+[tool.setuptools_scm]
+version_scheme = "guess-next-dev"
+local_scheme = "node-and-date"
 
 [tool.pyright]
 reportMissingImports = "information"

@@ -82,7 +82,7 @@ def generate():
     # translated string.
     keystart = 7 * 4 + 16 * len(keys)
     # and the values start after the keys
-    valuestart = keystart + len(ids)
+    valuestart = keystart + len(ids.encode('utf8'))
     koffsets = []
     voffsets = []
     # The string table first has the list of keys, then the list of values.

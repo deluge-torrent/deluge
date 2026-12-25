@@ -8,13 +8,18 @@ exclude: >
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     # Ruff version.
-    rev: v0.6.4
+    rev: v0.15.5
     hooks:
-      - id: ruff
+      - id: ruff-check
         name: Chk Ruff
         args: [--fix]
       - id: ruff-format
         name: Fmt Ruff
+  - repo: https://github.com/astral-sh/uv-pre-commit
+    rev: 0.13.9
+    hooks:
+      - id: uv-lock
+        name: Chk uv lock
   - repo: https://github.com/pre-commit/mirrors-prettier
     rev: v2.7.1
     hooks:
@@ -23,7 +28,7 @@ repos:
         # Workaround to list modified files only.
         args: [--list-different]
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v4.4.0
+    rev: v6.0.0
     hooks:
       - id: end-of-file-fixer
         name: Fix End-of-files
@@ -33,9 +38,3 @@ repos:
         args: [--fix=auto]
       - id: trailing-whitespace
         name: Fix Trailing whitespace
-  - repo: https://github.com/asottile/pyupgrade
-    rev: v3.3.1
-    hooks:
-      - id: pyupgrade
-        args: [--py37-plus]
-        stages: [manual]

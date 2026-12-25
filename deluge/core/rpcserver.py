@@ -13,8 +13,9 @@ import os
 import sys
 import traceback
 from collections import namedtuple
+from collections.abc import Callable
 from types import FunctionType
-from typing import Callable, TypeVar, overload
+from typing import TypeVar, overload
 
 from twisted.internet import defer, reactor
 from twisted.internet.protocol import Factory, connectionDone
@@ -123,6 +124,7 @@ def format_request(call):
 class DelugeRPCProtocol(DelugeTransferProtocol):
     def __init__(self):
         super().__init__()
+        self.max_message_size = 4 * 1024
         # namedtuple subclass with auth_level, username for the connected session.
         self.AuthLevel = namedtuple('SessionAuthlevel', 'auth_level, username')
 
@@ -148,7 +150,7 @@ class DelugeRPCProtocol(DelugeTransferProtocol):
         for call in request:
             if len(call) != 4:
                 log.debug(
-                    'Received invalid rpc request: number of items ' 'in request is %s',
+                    'Received invalid rpc request: number of items in request is %s',
                     len(call),
                 )
                 continue
@@ -278,6 +280,7 @@ class DelugeRPCProtocol(DelugeTransferProtocol):
                         self.AuthLevel(ret, args[0])
                     )
                     self.factory.session_protocols[self.transport.sessionno] = self
+                    self.max_message_size = None
             except Exception as ex:
                 send_error()
                 if not isinstance(ex, _ClientSideRecreateError):

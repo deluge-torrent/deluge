@@ -13,6 +13,10 @@
 
 - Fork us on [GitHub](https://github.com/deluge-torrent/deluge).
 - Clone your repository.
+- Ensure you have the latest version tag from the main repository (required for versioning):
+  - `git remote add upstream https://github.com/deluge-torrent/deluge.git`
+  - `git fetch upstream --tags`
+  - `git push origin --tags`
 - Create a feature branch for your issue.
 - Apply your changes:
   - Add them, and then commit them to your branch.
@@ -56,11 +60,6 @@ which is adhered to with [ruff].
 - Code **must** pass [ruff] linting and formatting with [pre-commit]:
 
       pre-commit run --all-files
-
-- Optionally [Pylint]:
-
-      pylint deluge
-      pylint deluge/plugins/\*/deluge/
 
 - Installing the [pre-commit] application can aid in identifying issues
   while creating git commits.
@@ -118,6 +117,5 @@ Verify that the documentation parses correctly with:
 
 [pre-commit]: http://pre-commit.com/
 [ruff]: https://docs.astral.sh/ruff/
-[pylint]: http://www.pylint.org/
 [gtk3 unicode]: http://python-gtk-3-tutorial.readthedocs.org/en/latest/unicode.html
 [napoleon sections]: http://www.sphinx-doc.org/en/master/usage/extensions/napoleon.html#docstring-sections

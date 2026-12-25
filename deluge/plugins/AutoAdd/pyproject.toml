@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "AutoAdd"
+version = "1.8"
+description = "Monitors folders for .torrent files."
+license = "GPL-3.0-or-later"
+authors = [
+    { name = "Chase Sterling", email = "chase.sterling@gmail.com" },
+    { name = "Pedro Algarvio", email = "pedro@algarvio.me" },
+]
+
+[project.urls]
+Homepage = "http://dev.deluge-torrent.org/wiki/Plugins/AutoAdd"
+
+[project.entry-points."deluge.plugin.core"]
+AutoAdd = "deluge_autoadd:CorePlugin"
+
+[project.entry-points."deluge.plugin.gtk3ui"]
+AutoAdd = "deluge_autoadd:Gtk3UIPlugin"
+
+[project.entry-points."deluge.plugin.web"]
+AutoAdd = "deluge_autoadd:WebUIPlugin"
+
+[tool.setuptools.packages.find]
+include = ["deluge_autoadd", "deluge_autoadd.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+deluge_autoadd = ["data/*", "data/*/*"]

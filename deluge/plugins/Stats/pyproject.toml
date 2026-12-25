@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "Stats"
+version = "0.4"
+description = "Display stats graphs"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+authors = [{ name = "Ian Martin", email = "ianmartin@cantab.net" }]
+
+[project.urls]
+Homepage = "http://deluge-torrent.org"
+
+[project.entry-points."deluge.plugin.core"]
+Stats = "deluge_stats:CorePlugin"
+
+[project.entry-points."deluge.plugin.gtk3ui"]
+Stats = "deluge_stats:GtkUIPlugin"
+
+[project.entry-points."deluge.plugin.web"]
+Stats = "deluge_stats:WebUIPlugin"
+
+[tool.setuptools.packages.find]
+include = ["deluge_stats", "deluge_stats.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+deluge_stats = ["template/*", "data/*"]
