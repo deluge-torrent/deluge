@@ -23,4 +23,3 @@ osx/app
 # used by setuptools to cache downloaded eggs
 /.eggs
 _pytest_temp/
-.vscode/changelists.json
