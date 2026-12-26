@@ -33,41 +33,41 @@ def make_filter_manager(status_map, tree_fields):
 
 
 STATUS = {
-    "t1": {"label": ["a", "b"]},
-    "t2": {"label": ["a"]},
-    "t3": {"label": []},
+    't1': {'label': ['a', 'b']},
+    't2': {'label': ['a']},
+    't3': {'label': []},
 }
 
 
 def test_get_filter_tree_counts_list_values():
-    fm = make_filter_manager(STATUS, {"label": lambda: {}})
-    counts = dict(fm.get_filter_tree()["label"])
-    assert counts["a"] == 2
-    assert counts["b"] == 1
-    assert counts[""] == 1
+    fm = make_filter_manager(STATUS, {'label': lambda: {}})
+    counts = dict(fm.get_filter_tree()['label'])
+    assert counts['a'] == 2
+    assert counts['b'] == 1
+    assert counts[''] == 1
 
 
 def test_get_filter_tree_counts_scalar_values():
-    status = {"t1": {"state": "Downloading"}, "t2": {"state": "Seeding"}}
-    fm = make_filter_manager(status, {"state": lambda: {"All": 2}})
-    counts = dict(fm.get_filter_tree()["state"])
-    assert counts["All"] == 2
-    assert counts["Downloading"] == 1
-    assert counts["Seeding"] == 1
+    status = {'t1': {'state': 'Downloading'}, 't2': {'state': 'Seeding'}}
+    fm = make_filter_manager(status, {'state': lambda: {'All': 2}})
+    counts = dict(fm.get_filter_tree()['state'])
+    assert counts['All'] == 2
+    assert counts['Downloading'] == 1
+    assert counts['Seeding'] == 1
 
 
 def test_filter_torrent_ids_matches_list_value():
     fm = make_filter_manager(STATUS, {})
-    assert fm.filter_torrent_ids({"label": ["b"]}) == ["t1"]
-    assert sorted(fm.filter_torrent_ids({"label": ["a"]})) == ["t1", "t2"]
+    assert fm.filter_torrent_ids({'label': ['b']}) == ['t1']
+    assert sorted(fm.filter_torrent_ids({'label': ['a']})) == ['t1', 't2']
 
 
 def test_filter_torrent_ids_scalar_value_still_works():
-    status = {"t1": {"state": "Downloading"}, "t2": {"state": "Seeding"}}
+    status = {'t1': {'state': 'Downloading'}, 't2': {'state': 'Seeding'}}
     fm = make_filter_manager(status, {})
-    assert fm.filter_torrent_ids({"state": "Downloading"}) == ["t1"]
+    assert fm.filter_torrent_ids({'state': 'Downloading'}) == ['t1']
 
 
 def test_filter_torrent_ids_empty_list_matches_no_label():
     fm = make_filter_manager(STATUS, {})
-    assert fm.filter_torrent_ids({"label": [""]}) == ["t3"]
+    assert fm.filter_torrent_ids({'label': ['']}) == ['t3']
