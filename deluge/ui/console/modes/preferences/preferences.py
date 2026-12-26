@@ -10,6 +10,7 @@ import logging
 from collections import deque
 
 import deluge.component as component
+from deluge.common import find_invalid_interfaces, is_interface_format
 from deluge.decorators import overrides
 from deluge.ui.client import client
 from deluge.ui.console.modes.basemode import BaseMode
@@ -253,8 +254,13 @@ class Preferences(BaseMode, PopupsHandler):
         curses.doupdate()
 
     def _apply_prefs(self):
+        """Apply the changed preferences.
+
+        Returns:
+            bool: False if nothing was applied because a value needs to be corrected.
+        """
         if self.core_config is None:
-            return
+            return True
 
         def update_conf_value(key, source_dict, dest_dict, updated):
             if dest_dict[key] != source_dict[key]:
@@ -271,16 +277,47 @@ class Preferences(BaseMode, PopupsHandler):
             # Only do this if we're connected to a daemon
             config_to_set = {}
             for key in new_core_config:
+                # Older daemons do not have all the keys
+                if key not in self.core_config:
+                    continue
                 # The values do not match so this needs to be updated
                 if self.core_config[key] != new_core_config[key]:
                     config_to_set[key] = new_core_config[key]
 
+            # Catch typos before anything is applied, so they can be corrected. Only the
+            # daemon can check if the interface exists.
+            errors = find_invalid_interfaces(
+                config_to_set, is_valid=is_interface_format
+            )
+            if errors:
+                self.report_message(
+                    _('Correct these preferences before saving.'),
+                    '\n'.join(errors.values()),
+                )
+                return False
+
+            def on_set_config(errors):
+                # Older daemons do not validate the config and return None.
+                errors = errors or {}
+                # Update the configuration
+                self.core_config.update(
+                    {k: v for k, v in config_to_set.items() if k not in errors}
+                )
+                if errors:
+                    self._update_preferences(self.core_config)
+                    # The OK action will have already returned to the parent mode.
+                    is_active = component.get('ConsoleUI').is_active_mode(self)
+                    mode = self if is_active else self.parent_mode
+                    mode.report_message(
+                        _('The daemon did not accept these preferences.'),
+                        '\n'.join(errors.values()),
+                    )
+                    mode.refresh()
+
             if config_to_set:
                 # Set each changed config value in the core
-                client.core.set_config(config_to_set)
+                client.core.set_config(config_to_set).addCallback(on_set_config)
                 client.force_call(True)
-                # Update the configuration
-                self.core_config.update(config_to_set)
 
         # Update Interface Prefs
         new_console_config = {}
@@ -314,6 +351,8 @@ class Preferences(BaseMode, PopupsHandler):
         if didupdate:
             self.parent_mode.on_config_changed()
 
+        return True
+
     def _update_preferences(self, core_config, console_config=None):
         self.core_config = core_config
         for pane in self.panes:
@@ -331,11 +370,11 @@ class Preferences(BaseMode, PopupsHandler):
                 self._update_preferences(self.core_config, self.console_config)
                 self.back_to_parent()
             elif self.action_input.selected_index == 1:  # Apply
-                self._apply_prefs()
-                client.core.get_config().addCallback(self._update_preferences)
+                if self._apply_prefs():
+                    client.core.get_config().addCallback(self._update_preferences)
             elif self.action_input.selected_index == 2:  # OK
-                self._apply_prefs()
-                self.back_to_parent()
+                if self._apply_prefs():
+                    self.back_to_parent()
 
     def back_to_parent(self):
         component.get('ConsoleUI').set_mode(self.parent_mode.mode_name)

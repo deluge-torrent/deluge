@@ -8,7 +8,6 @@
 
 import logging
 
-from deluge.common import is_interface
 from deluge.decorators import overrides
 from deluge.i18n import get_languages
 from deluge.ui.client import client
@@ -89,14 +88,8 @@ class BasePreferencePane(BaseInputPane, BaseWindow, PopupsHandler):
                         self.outfrom.get_value(),
                         self.outto.get_value(),
                     )
-                elif ipt.name == 'listen_interface':
-                    listen_interface = ipt.get_value().strip()
-                    if is_interface(listen_interface) or not listen_interface:
-                        conf_dict['listen_interface'] = listen_interface
-                elif ipt.name == 'outgoing_interface':
-                    outgoing_interface = ipt.get_value().strip()
-                    if is_interface(outgoing_interface) or not outgoing_interface:
-                        conf_dict['outgoing_interface'] = outgoing_interface
+                elif ipt.name in ('listen_interface', 'outgoing_interface'):
+                    conf_dict[ipt.name] = ipt.get_value().strip()
                 elif ipt.name.startswith('proxy_'):
                     if ipt.name == 'proxy_type':
                         conf_dict.setdefault('proxy', {})['type'] = ipt.get_value()

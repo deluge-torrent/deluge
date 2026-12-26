@@ -866,13 +866,29 @@ class Core(component.Component):
         return {key: self.config.get(key) for key in keys}
 
     @export
-    def set_config(self, config: dict[str, Any]):
-        """Set the config with values from dictionary"""
+    def set_config(self, config: dict[str, Any]) -> dict[str, str]:
+        """Set the config with values from dictionary.
+
+        Args:
+            config: The config keys and values to set.
+
+        Returns:
+            An empty dict if all the values are valid, otherwise an error message for
+            each key with an invalid value. The invalid values are not set.
+        """
+        errors = deluge.common.find_invalid_interfaces(config)
+        for error in errors.values():
+            log.warning('Config value not set: %s', error)
+
         # Load all the values into the configuration
         for key in config:
             if self.read_only_config_keys and key in self.read_only_config_keys:
                 continue
+            if key in errors:
+                continue
             self.config[key] = config[key]
+
+        return errors
 
     @export
     def get_listen_port(self) -> int:
