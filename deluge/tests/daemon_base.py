@@ -50,7 +50,6 @@ class DaemonBase:
                     listen_port=self.listen_port,
                     logfile=logfile,
                     timeout=timeout,
-                    timeout_msg='Timeout!',
                     custom_script=custom_script,
                     print_stdout=print_stdout,
                     print_stderr=print_stderr,

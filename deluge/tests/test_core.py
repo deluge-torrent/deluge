@@ -426,6 +426,9 @@ class TestCore(BaseTestCase):
         assert space >= 0
         assert self.core.get_free_space('/someinvalidpath') == -1
 
+    @pytest.mark.xfail(
+        reason='deluge-torrent.org serves a bot protection challenge page to the request.'
+    )
     @pytest.mark.flaky(reruns=3, reruns_delay=2)
     @pytest.mark.slow
     def test_test_listen_port(self):
@@ -477,6 +480,42 @@ class TestCore(BaseTestCase):
         assert old_value == new_value
 
         self.core.read_only_config_keys = None
+
+    @pytest.mark.parametrize(
+        'key, value',
+        [
+            ('listen_interface', 'nope0'),
+            ('listen_interface', '127.'),
+            ('listen_interface', '127.0.0.1,127.0.0.1'),
+            ('outgoing_interface', 'nope0'),
+            ('outgoing_interface', '127.0.0.1,nope0'),
+        ],
+    )
+    def test_set_config_invalid_interface(self, key, value):
+        self.core.set_config({key: '127.0.0.1'})
+
+        errors = self.core.set_config({key: value, 'max_upload_speed': 42.0})
+
+        assert list(errors) == [key]
+        assert value in errors[key]
+        assert self.core.get_config_value(key) == '127.0.0.1'
+        assert self.core.get_config_value('max_upload_speed') == 42.0
+
+    @pytest.mark.parametrize(
+        'key, value',
+        [
+            ('listen_interface', ''),
+            ('listen_interface', None),
+            ('listen_interface', '127.0.0.1'),
+            ('listen_interface', ' 127.0.0.1 '),
+            ('outgoing_interface', ''),
+            ('outgoing_interface', '127.0.0.1'),
+            ('outgoing_interface', '127.0.0.1, 127.0.0.1'),
+        ],
+    )
+    def test_set_config_valid_interface(self, key, value):
+        assert self.core.set_config({key: value}) == {}
+        assert self.core.get_config_value(key) == value
 
     def test__create_peer_id(self):
         assert self.core._create_peer_id('2.0.0') == '-DE200s-'

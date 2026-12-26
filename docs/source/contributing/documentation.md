@@ -4,8 +4,8 @@
 
 We use Sphinx to create the documentation from source files and docstrings in code.
 
-    pip install -r docs/requirements.txt
-    python setup.py build_docs
+    uv sync --group docs
+    uv run sphinx-build -b html docs/source docs/build/html
 
 The resulting html files are in `docs/build/html`.
 

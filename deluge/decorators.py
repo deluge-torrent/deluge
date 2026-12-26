@@ -7,10 +7,13 @@
 #
 
 import inspect
+import linecache
 import re
+import sys
 import warnings
+from collections.abc import Callable, Coroutine
 from functools import wraps
-from typing import Any, Callable, Coroutine, TypeVar
+from typing import Any, TypeVar
 
 from twisted.internet import defer
 
@@ -34,6 +37,19 @@ def proxy(proxy_func):
     return decorator
 
 
+def _frameinfo(frame):
+    """Build a lightweight inspect.FrameInfo-compatible tuple for a single frame.
+
+    Mirrors the (frame, filename, lineno, function, code_context, index) shape
+    that inspect.stack() returns with the default context=1, but without walking
+    the whole stack or resolving modules.
+    """
+    filename = frame.f_code.co_filename
+    lineno = frame.f_lineno
+    line = linecache.getline(filename, lineno, frame.f_globals)
+    return (frame, filename, lineno, frame.f_code.co_name, [line], 0)
+
+
 def overrides(*args):
     """
     Decorater function to specify when class methods override
@@ -52,7 +68,15 @@ def overrides(*args):
     the argument will be the BaseClass
 
     """
-    stack = inspect.stack()
+    # NOTE: inspect.stack() walks the *entire* call stack and resolves a module
+    # for every frame (inspect.getmodule scans all of sys.modules), which makes
+    # it pathologically slow at import time. We only ever index stack[1] and
+    # stack[2], so build just those two FrameInfo-like entries directly.
+    stack = (
+        None,
+        _frameinfo(sys._getframe(1)),
+        _frameinfo(sys._getframe(2)),
+    )
     if inspect.isfunction(args[0]):
         return _overrides(stack, args[0])
     else:
@@ -143,6 +167,13 @@ def _overrides(stack, method, explicit_base_classes=None):
     return method
 
 
+class DelugeDeprecationWarning(DeprecationWarning):
+    """Warning about a deprecated Deluge feature.
+
+    Its own category so it can be filtered separately from library deprecations.
+    """
+
+
 def deprecated(func):
     """This is a decorator which can be used to mark function as deprecated.
 
@@ -152,13 +183,11 @@ def deprecated(func):
 
     @wraps(func)
     def depr_func(*args, **kwargs):
-        warnings.simplefilter('always', DeprecationWarning)  # Turn off filter
         warnings.warn(
             f'Call to deprecated function {func.__name__}.',
-            category=DeprecationWarning,
+            category=DelugeDeprecationWarning,
             stacklevel=2,
         )
-        warnings.simplefilter('default', DeprecationWarning)  # Reset filter
         return func(*args, **kwargs)
 
     return depr_func
@@ -189,11 +218,7 @@ class CoroutineDeferred(defer.Deferred):
         """If the result wasn't awaited before the next context switch, we turn it into a deferred."""
         if self.awaited is None:
             self.awaited = False
-            try:
-                d = defer.Deferred.fromCoroutine(self.coro)
-            except AttributeError:
-                # Fallback for Twisted <= 21.2 without fromCoroutine
-                d = defer.ensureDeferred(self.coro)
+            d = defer.Deferred.fromCoroutine(self.coro)
             d.chainDeferred(self)
 
     def _callback_activate(self):

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "Notifications"
+version = "0.4"
+description = "Plugin which provides notifications to Deluge."
+readme = "README.md"
+license = "GPL-3.0-or-later"
+authors = [{ name = "Pedro Algarvio", email = "pedro@algarvio.me" }]
+
+[project.urls]
+Homepage = "http://dev.deluge-torrent.org/"
+
+[project.entry-points."deluge.plugin.core"]
+Notifications = "deluge_notifications:CorePlugin"
+
+[project.entry-points."deluge.plugin.gtk3ui"]
+Notifications = "deluge_notifications:GtkUIPlugin"
+
+[project.entry-points."deluge.plugin.web"]
+Notifications = "deluge_notifications:WebUIPlugin"
+
+[tool.setuptools.packages.find]
+include = ["deluge_notifications", "deluge_notifications.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+deluge_notifications = ["data/*"]

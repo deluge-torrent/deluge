@@ -220,10 +220,7 @@ class TorrentList(BaseMode, PopupsHandler):
         statusbar_args = {'scr': self.stdscr, 'bottombar_help': True}
         if self.torrentview.curr_filter is not None:
             statusbar_args['topbar'] = (
-                '{}    {{!filterstatus!}}Current filter: {}'.format(
-                    self.statusbars.topbar,
-                    self.torrentview.curr_filter,
-                )
+                f'{self.statusbars.topbar}    {{!filterstatus!}}Current filter: {self.torrentview.curr_filter}'
             )
 
         if self.minor_mode:

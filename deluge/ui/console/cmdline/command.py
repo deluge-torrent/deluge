@@ -130,7 +130,7 @@ class Commander:
         """
         try:
             ret = self._commands[options.command].handle(options)
-        except Exception as ex:  # pylint: disable=broad-except
+        except Exception as ex:
             self.write('{!error!} %s' % ex)
             log.exception(ex)
             import traceback

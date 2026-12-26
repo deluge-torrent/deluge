@@ -17,16 +17,15 @@ import time
 from base64 import b64encode
 from pathlib import Path
 from tempfile import gettempdir
-from typing import Dict, List, NamedTuple, Tuple
+from typing import NamedTuple
 
 from twisted.internet import defer, reactor, threads
 from twisted.internet.defer import Deferred, DeferredList
 from twisted.internet.task import LoopingCall
 
 import deluge.component as component
-from deluge._libtorrent import LT_VERSION, lt
+from deluge._libtorrent import lt
 from deluge.common import (
-    VersionSplit,
     archive_files,
     decode_bytes,
     get_magnet_info,
@@ -61,10 +60,10 @@ LT_DEFAULT_ADD_TORRENT_FLAGS = (
 
 class PrefetchQueueItem(NamedTuple):
     alert_deferred: Deferred
-    result_queue: List[Deferred]
+    result_queue: list[Deferred]
 
 
-class TorrentState:  # pylint: disable=old-style-class
+class TorrentState:
     """Create a torrent state.
 
     Note:
@@ -114,7 +113,7 @@ class TorrentState:  # pylint: disable=old-style-class
         return not self == other
 
 
-class TorrentManagerState:  # pylint: disable=old-style-class
+class TorrentManagerState:
     """TorrentManagerState holds a list of TorrentState objects.
 
     Note:
@@ -171,7 +170,7 @@ class TorrentManager(component.Component):
         self.is_saving_state = False
         self.save_resume_data_file_lock = defer.DeferredLock()
         self.torrents_loading = {}
-        self.prefetching_metadata: Dict[str, PrefetchQueueItem] = {}
+        self.prefetching_metadata: dict[str, PrefetchQueueItem] = {}
 
         # This is a map of torrent_ids to Deferreds used to track needed resume data.
         # The Deferreds will be completed when resume data has been saved.
@@ -347,7 +346,7 @@ class TorrentManager(component.Component):
             return torrent_info
 
     @maybe_coroutine
-    async def prefetch_metadata(self, magnet: str, timeout: int) -> Tuple[str, bytes]:
+    async def prefetch_metadata(self, magnet: str, timeout: int) -> tuple[str, bytes]:
         """Download the metadata for a magnet URI.
 
         Args:
@@ -391,10 +390,11 @@ class TorrentManager(component.Component):
             metadata = b''
         else:
             log.debug('prefetch metadata received')
-            if VersionSplit(LT_VERSION) < VersionSplit('2.0.0.0'):
-                metadata = torrent_info.metadata()
-            else:
-                metadata = torrent_info.info_section()
+            metadata = (
+                torrent_info.info_section()
+                if hasattr(torrent_info, 'info_section')
+                else torrent_info.metadata()
+            )
 
         log.debug('remove prefetch magnet from session')
         result_queue = self.prefetching_metadata.pop(torrent_id).result_queue
@@ -420,26 +420,74 @@ class TorrentManager(component.Component):
         return options
 
     def _build_torrent_params(
-        self, torrent_info=None, magnet=None, options=None, resume_data=None
+        self,
+        torrent_info=None,
+        magnet=None,
+        options=None,
+        resume_data=None,
+        filedump=None,
     ):
-        """Create the add_torrent_params dict for adding torrent to libtorrent."""
-        add_torrent_params = {}
+        """Create the add_torrent_params object for adding torrent to libtorrent."""
+        trackers = None
+        filedump_atp = None
+        if filedump:
+            if hasattr(lt, 'load_torrent_buffer'):
+                try:
+                    filedump_atp = lt.load_torrent_buffer(filedump)
+                except RuntimeError as ex:
+                    raise AddTorrentError(
+                        'Unable to add torrent, decoding filedump failed: %s' % ex
+                    )
+                torrent_info = filedump_atp.ti
+                tiers = list(filedump_atp.tracker_tiers)
+                trackers = [
+                    {
+                        'url': url,
+                        'tier': tiers[idx] if idx < len(tiers) else 0,
+                    }
+                    for idx, url in enumerate(filedump_atp.trackers)
+                ]
+            else:
+                try:
+                    torrent_info = lt.torrent_info(lt.bdecode(filedump))
+                except RuntimeError as ex:
+                    raise AddTorrentError(
+                        'Unable to add torrent, decoding filedump failed: %s' % ex
+                    )
+
+        resume_data_loaded = False
+        if resume_data:
+            try:
+                add_torrent_params = lt.read_resume_data(resume_data)
+                resume_data_loaded = True
+            except RuntimeError as ex:
+                log.warning('Unable to parse resume data: %s', ex)
+                add_torrent_params = filedump_atp or lt.add_torrent_params()
+        elif filedump_atp is not None:
+            add_torrent_params = filedump_atp
+        else:
+            add_torrent_params = lt.add_torrent_params()
+
         if torrent_info:
-            add_torrent_params['ti'] = torrent_info
+            add_torrent_params.ti = torrent_info
             name = torrent_info.name()
             if not name:
-                name = (
-                    torrent_info.file_at(0).path.replace('\\', '/', 1).split('/', 1)[0]
+                files = (
+                    torrent_info.layout()
+                    if hasattr(torrent_info, 'layout')
+                    else torrent_info.files()
                 )
-            add_torrent_params['name'] = name
+                name = files.file_path(0).replace('\\', '/', 1).split('/', 1)[0]
+            add_torrent_params.name = name
             torrent_id = str(torrent_info.info_hash())
         elif magnet:
             magnet_info = get_magnet_info(magnet)
             if magnet_info:
-                add_torrent_params['name'] = magnet_info['name']
-                add_torrent_params['trackers'] = list(magnet_info['trackers'])
+                if not resume_data_loaded:
+                    add_torrent_params = lt.parse_magnet_uri(magnet)
+                add_torrent_params.name = magnet_info['name']
+                add_torrent_params.trackers = list(magnet_info['trackers'])
                 torrent_id = magnet_info['info_hash']
-                add_torrent_params['info_hash'] = bytes(bytearray.fromhex(torrent_id))
             else:
                 raise AddTorrentError(
                     'Unable to add magnet, invalid magnet info: %s' % magnet
@@ -448,7 +496,7 @@ class TorrentManager(component.Component):
         # Check for existing torrent in session.
         if torrent_id in self.get_torrent_list():
             # Attempt merge trackers before returning.
-            self.torrents[torrent_id].merge_trackers(torrent_info)
+            self.torrents[torrent_id].merge_trackers(torrent_info, trackers=trackers)
             raise AddTorrentError('Torrent already in session (%s).' % torrent_id)
         elif torrent_id in self.torrents_loading:
             raise AddTorrentError('Torrent already being added (%s).' % torrent_id)
@@ -456,38 +504,34 @@ class TorrentManager(component.Component):
             # Cancel and remove metadata fetching torrent.
             self.prefetching_metadata[torrent_id].alert_deferred.cancel()
 
-        # Check for renamed files and if so, rename them in the torrent_info before adding.
+        # Check for renamed files and if so, record them on add_torrent_params.
         if options['mapped_files'] and torrent_info:
+            renamed_files = dict(add_torrent_params.renamed_files)
             for index, fname in options['mapped_files'].items():
                 fname = sanitize_filepath(decode_bytes(fname))
                 if log.isEnabledFor(logging.DEBUG):
                     log.debug('renaming file index %s to %s', index, fname)
-                try:
-                    torrent_info.rename_file(index, fname.encode('utf8'))
-                except TypeError:
-                    torrent_info.rename_file(index, fname)
-            add_torrent_params['ti'] = torrent_info
+                renamed_files[int(index)] = fname
+            add_torrent_params.renamed_files = renamed_files
 
         if log.isEnabledFor(logging.DEBUG):
             log.debug('options: %s', options)
 
-        # Fill in the rest of the add_torrent_params dictionary.
-        add_torrent_params['save_path'] = options['download_location'].encode('utf8')
+        # Fill in the rest of add_torrent_params.
+        add_torrent_params.save_path = options['download_location']
         if options['name']:
-            add_torrent_params['name'] = options['name']
+            add_torrent_params.name = options['name']
         if options['pre_allocate_storage']:
-            add_torrent_params['storage_mode'] = lt.storage_mode_t.storage_mode_allocate
-        if resume_data:
-            add_torrent_params['resume_data'] = resume_data
+            add_torrent_params.storage_mode = lt.storage_mode_t.storage_mode_allocate
 
         # Set flags: enable duplicate_is_error & override_resume_data, disable auto_managed.
-        add_torrent_params['flags'] = (
+        add_torrent_params.flags = (
             LT_DEFAULT_ADD_TORRENT_FLAGS | lt.torrent_flags.duplicate_is_error
         ) ^ lt.torrent_flags.auto_managed
         if options['seed_mode']:
-            add_torrent_params['flags'] |= lt.torrent_flags.seed_mode
+            add_torrent_params.flags |= lt.torrent_flags.seed_mode
         if options['super_seeding']:
-            add_torrent_params['flags'] |= lt.torrent_flags.super_seeding
+            add_torrent_params.flags |= lt.torrent_flags.super_seeding
 
         return torrent_id, add_torrent_params
 
@@ -526,17 +570,9 @@ class TorrentManager(component.Component):
                 'You must specify a valid torrent_info, torrent state or magnet.'
             )
 
-        if filedump:
-            try:
-                torrent_info = lt.torrent_info(lt.bdecode(filedump))
-            except RuntimeError as ex:
-                raise AddTorrentError(
-                    'Unable to add torrent, decoding filedump failed: %s' % ex
-                )
-
         options = self._build_torrent_options(options)
         __, add_torrent_params = self._build_torrent_params(
-            torrent_info, magnet, options, resume_data
+            torrent_info, magnet, options, resume_data, filedump=filedump
         )
 
         # We need to pause the AlertManager momentarily to prevent alerts
@@ -548,12 +584,20 @@ class TorrentManager(component.Component):
             if not handle.is_valid():
                 raise InvalidTorrentError('Torrent handle is invalid!')
         except (RuntimeError, InvalidTorrentError) as ex:
-            component.resume('AlertManager')
             raise AddTorrentError('Unable to add torrent to session: %s' % ex)
-
-        torrent = self._add_torrent_obj(
-            handle, options, state, filename, magnet, resume_data, filedump, save_state
-        )
+        else:
+            torrent = self._add_torrent_obj(
+                handle,
+                options,
+                state,
+                filename,
+                magnet,
+                resume_data,
+                filedump,
+                save_state,
+            )
+        finally:
+            component.resume('AlertManager')
         return torrent.torrent_id
 
     def add_async(
@@ -591,17 +635,9 @@ class TorrentManager(component.Component):
                 'You must specify a valid torrent_info, torrent state or magnet.'
             )
 
-        if filedump:
-            try:
-                torrent_info = lt.torrent_info(lt.bdecode(filedump))
-            except RuntimeError as ex:
-                raise AddTorrentError(
-                    'Unable to add torrent, decoding filedump failed: %s' % ex
-                )
-
         options = self._build_torrent_options(options)
         torrent_id, add_torrent_params = self._build_torrent_params(
-            torrent_info, magnet, options, resume_data
+            torrent_info, magnet, options, resume_data, filedump=filedump
         )
 
         d = Deferred()
@@ -640,9 +676,6 @@ class TorrentManager(component.Component):
         # Create a Torrent object and add to the dictionary.
         torrent = Torrent(handle, options, state, filename, magnet)
         self.torrents[torrent.torrent_id] = torrent
-
-        # Resume AlertManager if paused for adding torrent to libtorrent.
-        component.resume('AlertManager')
 
         # Store the original resume_data, in case of errors.
         if resume_data:
@@ -734,8 +767,12 @@ class TorrentManager(component.Component):
         try:
             self.session.remove_torrent(torrent.handle, 1 if remove_data else 0)
         except RuntimeError as ex:
-            log.warning('Error removing torrent: %s', ex)
-            return False
+            # An invalid handle means libtorrent already dropped it; bailing out
+            # here would leave a Torrent no later remove could ever clear.
+            if torrent.handle.is_valid():
+                log.warning('Error removing torrent: %s', ex)
+                return False
+            log.warning('Removing torrent with an invalid handle: %s', ex)
 
         # Remove fastresume data if it is exists
         self.resume_data.pop(torrent_id, None)
@@ -746,15 +783,13 @@ class TorrentManager(component.Component):
         )
         torrent.delete_torrentfile(delete_copies)
 
-        # Remove from set if it wasn't finished
+        # Remove from set if it wasn't finished. The handle is already dead here,
+        # so an inconsistent set must not abort the removal.
         if not torrent.is_finished:
             try:
                 self.queued_torrents.remove(torrent_id)
             except KeyError:
                 log.debug('%s is not in queued torrents set.', torrent_id)
-                raise InvalidTorrentError(
-                    '%s is not in queued torrents set.' % torrent_id
-                )
 
         # Remove the torrent from deluge's session
         del self.torrents[torrent_id]
@@ -1704,7 +1739,7 @@ class TorrentManager(component.Component):
 
     def handle_torrents_status_callback(self, status_request):
         """Build the status dictionary with torrent values"""
-        d, torrent_ids, keys, diff = status_request
+        d, torrent_ids, keys, diff, session_id = status_request
         status_dict = {}.fromkeys(torrent_ids)
         torrent_keys, plugin_keys = self.separate_keys(keys, torrent_ids)
 
@@ -1716,7 +1751,7 @@ class TorrentManager(component.Component):
                 del status_dict[torrent_id]
             else:
                 status_dict[torrent_id] = self.torrents[torrent_id].get_status(
-                    torrent_keys, diff, all_keys=not keys
+                    torrent_keys, diff, all_keys=not keys, session_id=session_id
                 )
         self.status_dict = status_dict
         d.callback((status_dict, plugin_keys))
@@ -1739,14 +1774,19 @@ class TorrentManager(component.Component):
 
         """
         d = Deferred()
+        session_id = component.get('RPCServer').get_session_id()
         now = time.time()
         # If last update was recent, use cached data instead of request updates from libtorrent
         if (now - self.last_state_update_alert_ts) < 1.5:
             reactor.callLater(
-                0, self.handle_torrents_status_callback, (d, torrent_ids, keys, diff)
+                0,
+                self.handle_torrents_status_callback,
+                (d, torrent_ids, keys, diff, session_id),
             )
         else:
             # Ask libtorrent for status update
-            self.torrents_status_requests.insert(0, (d, torrent_ids, keys, diff))
+            self.torrents_status_requests.insert(
+                0, (d, torrent_ids, keys, diff, session_id)
+            )
             self.session.post_torrent_updates()
         return d

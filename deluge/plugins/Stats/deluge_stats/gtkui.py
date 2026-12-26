@@ -40,6 +40,7 @@ ORANGE = 'rgb(255,165,0)'
 
 DEFAULT_CONF = {
     'version': 2,
+    'show_legend': True,
     'colors': {
         'bandwidth_graph': {'upload_rate': BLUE, 'download_rate': GREEN},
         'connections_graph': {
@@ -84,7 +85,7 @@ def text_to_rgba(color):
 
 
 class GraphsTab(Tab):
-    def __init__(self, colors):
+    def __init__(self, colors, show_legend=True):
         super().__init__()
 
         builder = Gtk.Builder()
@@ -98,6 +99,7 @@ class GraphsTab(Tab):
         self._tab_label = self.label
 
         self.colors = colors
+        self.show_legend = show_legend
 
         self.bandwidth_graph = builder.get_object('bandwidth_graph')
         self.bandwidth_graph.connect('draw', self.on_graph_draw)
@@ -154,6 +156,7 @@ class GraphsTab(Tab):
         log.debug('Selecting bandwidth graph')
         self.graph_widget = self.bandwidth_graph
         self.graph = Graph()
+        self.graph.show_legend = self.show_legend
         colors = self.colors['bandwidth_graph']
         self.graph.add_stat(
             'download_rate',
@@ -174,20 +177,42 @@ class GraphsTab(Tab):
         self.graph_widget = self.connections_graph
         g = Graph()
         self.graph = g
+        g.show_legend = self.show_legend
         colors = self.colors['connections_graph']
-        g.add_stat('dht_nodes', color=text_to_rgba(colors['dht_nodes']))
-        g.add_stat('dht_cache_nodes', color=text_to_rgba(colors['dht_cache_nodes']))
-        g.add_stat('dht_torrents', color=text_to_rgba(colors['dht_torrents']))
-        g.add_stat('num_connections', color=text_to_rgba(colors['num_connections']))
+        g.add_stat(
+            'dht_nodes', label='DHT nodes', color=text_to_rgba(colors['dht_nodes'])
+        )
+        g.add_stat(
+            'dht_cache_nodes',
+            label='Cached DHT nodes',
+            color=text_to_rgba(colors['dht_cache_nodes']),
+        )
+        g.add_stat(
+            'dht_torrents',
+            label='DHT torrents',
+            color=text_to_rgba(colors['dht_torrents']),
+        )
+        g.add_stat(
+            'num_connections',
+            label='Connections',
+            color=text_to_rgba(colors['num_connections']),
+        )
         g.set_left_axis(formatter=int_str, min=10)
 
     def select_seeds_graph(self):
         log.debug('Selecting connections graph')
         self.graph_widget = self.seeds_graph
         self.graph = Graph()
+        self.graph.show_legend = self.show_legend
         colors = self.colors['seeds_graph']
-        self.graph.add_stat('num_peers', color=text_to_rgba(colors['num_peers']))
+        self.graph.add_stat(
+            'num_peers', label='Peers', color=text_to_rgba(colors['num_peers'])
+        )
         self.graph.set_left_axis(formatter=int_str, min=10)
+
+    def set_show_legend(self, show_legend):
+        self.show_legend = show_legend
+        self.graph.show_legend = show_legend
 
     def set_colors(self, colors):
         self.colors = colors
@@ -252,7 +277,7 @@ class GtkUI(Gtk3PluginBase):
         )
         self.on_show_prefs()
 
-        self.graphs_tab = GraphsTab(self.config['colors'])
+        self.graphs_tab = GraphsTab(self.config['colors'], self.config['show_legend'])
         self.torrent_details = component.get('TorrentDetails')
         self.torrent_details.add_tab(self.graphs_tab)
 
@@ -278,12 +303,19 @@ class GtkUI(Gtk3PluginBase):
                 except Exception:
                     gtkconf[graph][value] = DEFAULT_CONF['colors'][graph][value]
         self.config['colors'] = gtkconf
+        self.config['show_legend'] = self.builder.get_object(
+            'show_legend_checkbutton'
+        ).get_active()
+        self.graphs_tab.set_show_legend(self.config['show_legend'])
         self.graphs_tab.set_colors(self.config['colors'])
 
         config = {}
         client.stats.set_config(config)
 
     def on_show_prefs(self):
+        self.builder.get_object('show_legend_checkbutton').set_active(
+            self.config['show_legend']
+        )
         for graph, colors in self.config['colors'].items():
             for value, color in colors.items():
                 try:

@@ -22,7 +22,7 @@ class DelugeEventMetaClass(type):
     This metaclass simply keeps a list of all events classes created.
     """
 
-    def __init__(cls, name, bases, dct):  # pylint: disable=bad-mcs-method-argument
+    def __init__(cls, name, bases, dct):
         super().__init__(name, bases, dct)
         if name != 'DelugeEvent':
             known_events[name] = cls
