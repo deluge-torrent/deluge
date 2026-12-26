@@ -85,11 +85,21 @@ class TestCommon:
 
     def test_is_url(self):
         assert is_url('http://deluge-torrent.org')
+        assert is_url('ws://tracker.example/announce')
+        assert is_url('wss://tracker.example/announce')
         assert not is_url('file://test.torrent')
 
     def test_is_magnet(self):
         assert is_magnet('magnet:?xt=urn:btih:SU5225URMTUEQLDXQWRB2EQWN6KLTYKN')
         assert not is_magnet(None)
+
+    def test_get_magnet_info_wss_tracker(self):
+        magnet = (
+            'magnet:?xt=urn:btih:2dc5d0e71a66fe69649a640d39cb00a259704973'
+            '&tr=' + quote_plus('wss://tracker.example/announce')
+        )
+        info = get_magnet_info(magnet)
+        assert info['trackers'] == {'wss://tracker.example/announce': 0}
 
     def test_is_infohash(self):
         assert is_infohash('2dc5d0e71a66fe69649a640d39cb00a259704973')

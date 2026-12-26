@@ -7,6 +7,7 @@ import itertools
 import os
 import time
 from base64 import b64encode
+from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import AsyncMock
 
@@ -371,6 +372,41 @@ class TestTorrent(BaseTestCase):
         self.torrent = Torrent(handle, {})
         assert not self.torrent.connect_peer('127.0.0.1', 'text')
         assert self.torrent.connect_peer('127.0.0.1', '1234')
+
+    def test_write_torrentfile_preserves_tracker_tiers_and_web_seeds(self, tmp_path):
+        atp = self.get_torrent_atp('test.torrent')
+        state_dir = tmp_path / 'state'
+        state_dir.mkdir()
+        torrent = SimpleNamespace(
+            torrent_id='test-id',
+            torrent_info=atp.ti,
+            handle=SimpleNamespace(
+                trackers=lambda: [
+                    {'url': 'https://tracker0.example/announce', 'tier': 0},
+                    {'url': 'wss://tracker.example/announce', 'tier': 1},
+                ],
+                url_seeds=lambda: ['https://seed.example/file'],
+            ),
+            config={'copy_torrent_file': False},
+        )
+        with mock.patch(
+            'deluge.core.torrent.get_config_dir', return_value=str(tmp_path)
+        ):
+            Torrent.write_torrentfile(torrent)
+
+        with open(state_dir / 'test-id.torrent', 'rb') as torrent_file:
+            metainfo = lt.bdecode(torrent_file.read())
+
+        # Inspect the bencoded fields directly, without relying on
+        # load_torrent_file(), which is not exposed by every supported version.
+        assert metainfo[b'announce'] == b'https://tracker0.example/announce'
+        assert metainfo[b'announce-list'] == [
+            [b'https://tracker0.example/announce'],
+            [b'wss://tracker.example/announce'],
+        ]
+        assert metainfo[b'url-list'] == [b'https://seed.example/file']
+        saved_ti = lt.torrent_info(metainfo)
+        assert saved_ti.info_hash() == atp.ti.info_hash()
 
     def test_status_cache(self):
         atp = self.get_torrent_atp('test_torrent.file.torrent')

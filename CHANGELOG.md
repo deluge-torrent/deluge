@@ -40,6 +40,10 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix torrent updates stopping after a failed torrent add. (#521)
 - Fix removed torrents getting stuck until a daemon restart. (#516)
 - Fix daemon sometimes hanging on shutdown.
+- Add WebTorrent support through WSS trackers and WebRTC peers when using a
+  WebTorrent-enabled libtorrent 2.1 build.
+- Add the webtorrent_stun_server core preference for configuring STUN on
+  compatible libtorrent builds.
 - Fix new torrents having a creation date off by the local timezone offset. (#4009)
 - Fix daemon crash (SIGSEGV) in alert polling by replacing the alert-poller thread with `set_alert_fd`. (#4023)
 - Fix client status cache desync and multi-client session race in status diffs. (#4020)
