@@ -171,12 +171,42 @@ Deluge.EditTrackersWindow = Ext.extend(Ext.Window, {
             });
         }, this);
 
-        deluge.client.core.set_torrent_trackers(this.torrentId, trackers, {
-            failure: this.onSaveFail,
-            scope: this,
-        });
+        var saveTrackers = function () {
+            Ext.each(
+                this.torrentIds,
+                function (torrentId) {
+                    deluge.client.core.set_torrent_trackers(
+                        torrentId,
+                        trackers,
+                        {
+                            failure: this.onSaveFail,
+                            scope: this,
+                        }
+                    );
+                },
+                this
+            );
+            this.hide();
+        }.createDelegate(this);
 
-        this.hide();
+        if (this.torrentIds.length > 1) {
+            Ext.MessageBox.confirm(
+                _('Edit Trackers'),
+                String.format(
+                    _(
+                        'This will replace all trackers for {0} selected torrents. Are you sure?'
+                    ),
+                    this.torrentIds.length
+                ),
+                function (btn) {
+                    if (btn === 'yes') {
+                        saveTrackers();
+                    }
+                }
+            );
+        } else {
+            saveTrackers();
+        }
     },
 
     onRemoveClick: function () {
@@ -199,10 +229,24 @@ Deluge.EditTrackersWindow = Ext.extend(Ext.Window, {
         }
     },
 
+    show: function (ids) {
+        this.torrentIds = ids || deluge.torrents.getSelectedIds();
+        Deluge.EditTrackersWindow.superclass.show.call(this);
+    },
+
     onShow: function () {
         this.panel.getBottomToolbar().items.get(4).disable();
+        if (this.torrentIds.length > 1) {
+            this.setTitle(
+                String.format(
+                    _('Edit Trackers ({0} torrents)'),
+                    this.torrentIds.length
+                )
+            );
+        } else {
+            this.setTitle(_('Edit Trackers'));
+        }
         var r = deluge.torrents.getSelected();
-        this.torrentId = r.id;
         deluge.client.core.get_torrent_status(r.id, ['trackers'], {
             success: this.onRequestComplete,
             scope: this,
