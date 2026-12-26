@@ -47,6 +47,7 @@ from deluge.error import (
     InvalidTorrentError,
 )
 from deluge.event import (
+    CallbackHandlingEvent,
     NewVersionAvailableEvent,
     SessionPausedEvent,
     SessionResumedEvent,
@@ -513,6 +514,91 @@ class Core(component.Component):
 
         return task.deferLater(reactor, 0, add_torrents)
 
+    @maybe_coroutine
+    async def _download_file(
+        self,
+        url,
+        callback=None,
+        headers=None,
+        allow_compression=True,
+        handle_redirects=True,
+    ) -> bytes:
+        tmp_fd, tmp_file = tempfile.mkstemp(prefix='deluge_url.')
+        try:
+            filename = await download_file(
+                url=url,
+                filename=tmp_file,
+                callback=callback,
+                headers=headers,
+                force_filename=True,
+                allow_compression=allow_compression,
+                handle_redirects=handle_redirects,
+            )
+            with open(filename, 'rb') as _file:
+                return _file.read()
+        finally:
+            try:
+                os.close(tmp_fd)
+                os.remove(tmp_file)
+            except OSError as ex:
+                log.warning(f'Unable to delete temp file {tmp_file}: {ex}')
+
+    @export
+    @maybe_coroutine
+    async def download_file(
+        self,
+        url,
+        callback=None,
+        headers=None,
+        allow_compression=True,
+        handle_redirects=True,
+    ) -> 'defer.Deferred[str]':
+        """Downloads a file from a URL and returns the content base64 encoded.
+
+        Use this method to download from the daemon itself (like a proxy).
+
+        Args:
+            url (str): The url to download from.
+            callback (func, str): A function to be called when partial data is received,
+                it's signature should be: func(data, current_length, total_length).
+                Remote clients pass a callback id instead, and the progress is sent
+                only to them as a CallbackHandlingEvent, with the data base64 encoded.
+            headers (dict): Any optional headers to send.
+            allow_compression (bool): Allows gzip & deflate decoding.
+            handle_redirects (bool): HTTP redirects handled automatically or not.
+
+        Returns:
+            a Deferred which returns the base64 encoded content
+        """
+        log.info(f'Attempting to download URL {url}')
+
+        if isinstance(callback, str):
+            callback_id = callback
+            rpcserver = component.get('RPCServer')
+            session_id = rpcserver.get_session_id()
+
+            def emit(data, current_length, total_length):
+                event = CallbackHandlingEvent(
+                    callback_id, b64encode(data).decode(), current_length, total_length
+                )
+                if rpcserver.listen:
+                    # Only the client that requested the download gets its progress.
+                    rpcserver.emit_event_for_session_id(session_id, event)
+                else:
+                    # Standalone mode, the client handlers are registered in-process.
+                    component.get('EventManager').emit(event)
+
+            callback = emit
+
+        try:
+            data = await self._download_file(
+                url, callback, headers, allow_compression, handle_redirects
+            )
+        except Exception:
+            log.warning(f'Failed to download file from URL {url}')
+            raise
+        return b64encode(data).decode()
+
     @export
     @maybe_coroutine
     async def add_torrent_url(
@@ -529,26 +615,16 @@ class Core(component.Component):
         Returns:
             a Deferred which returns the torrent_id as a str or None
         """
-        log.info('Attempting to add URL %s', url)
+        log.info(f'Attempting to add URL {url}')
 
-        tmp_fd, tmp_file = tempfile.mkstemp(prefix='deluge_url.', suffix='.torrent')
         try:
-            filename = await download_file(
-                url, tmp_file, headers=headers, force_filename=True
-            )
+            data = await self._download_file(url, headers=headers)
         except Exception:
-            log.error('Failed to add torrent from URL %s', url)
+            log.error(f'Failed to add torrent from URL {url}')
             raise
         else:
-            with open(filename, 'rb') as _file:
-                data = _file.read()
-            return self.add_torrent_file(filename, b64encode(data), options)
-        finally:
-            try:
-                os.close(tmp_fd)
-                os.remove(tmp_file)
-            except OSError as ex:
-                log.warning(f'Unable to delete temp file {tmp_file}: , {ex}')
+            # No filename, so a copied torrent file is named after the torrent.
+            return self.add_torrent_file(None, b64encode(data), options)
 
     @export
     def add_torrent_magnet(self, uri: str, options: dict) -> str:
