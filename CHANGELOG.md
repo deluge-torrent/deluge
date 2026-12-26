@@ -34,22 +34,29 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix removed torrents getting stuck until a daemon restart. (#516)
 - Fix daemon sometimes hanging on shutdown.
 - Fix new torrents having a creation date off by the local timezone offset. (#4009)
+- Change `core.set_config` to validate the listen and outgoing interfaces. Invalid values are not set and are returned with an error message. (#3540)
 
 ### GTK UI
 
 - Fix passwords being ignored in dialogs such as Tray Password and Connection Manager.
 - Fix preferences unsupported by an older daemon. They are now disabled.
+- Fix preferences not saving when connected to an older daemon.
 - Fix UI freeze on Wayland when opening the path chooser completion or stored paths popups. (#531)
+- Fix thin client checking interfaces on the local machine instead of the daemon's. (#3540)
 
 ### Web UI
 
 - Fix daemon connections leaking on reconnect, which could stall the daemon. (#534)
+- Fix no error being shown for an invalid interface in preferences. (#3540)
+- Fix preferences unsupported by an older daemon. They are now disabled.
 
 ### Console UI
 
 - Add `rm -y` as the short form of `--confirm`.
 - Fix `pause *` and `resume *` never returning. (#513)
 - Fix chained commands not finding a just-added torrent.
+- Fix preferences checking interfaces on the local machine instead of the daemon's. (#3540)
+- Fix `config --set` reporting success for an invalid interface. (#3540)
 
 ### Plugins
 

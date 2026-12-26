@@ -967,6 +967,60 @@ def is_interface(interface):
     return is_ip(interface) or is_interface_name(interface)
 
 
+def is_interface_format(interface):
+    """Check if interface could be a valid IP or network adapter name.
+
+    Unlike :func:`is_interface` the adapter is not looked up, so use this when the
+    interface belongs to another machine, such as a remote daemon.
+
+    Args:
+        interface (str): The IP or interface name to test.
+
+    Returns:
+        bool: Whether interface is well-formed or not.
+
+    Examples:
+        >>> is_interface_format('eth0')
+        True
+        >>> is_interface_format('192.168.1.300')
+        False
+
+    """
+    if is_ip(interface):
+        return True
+    # Only digits and dots, so this is a mistyped IP and not a name.
+    if re.fullmatch(r'\d+(\.\d*)+', interface):
+        return False
+    return bool(re.fullmatch(r'[^\s,:/\[\]]+', interface))
+
+
+def find_invalid_interfaces(config, is_valid=is_interface):
+    """Find the invalid network interfaces in a core config.
+
+    An empty interface is valid and means use the default.
+
+    Args:
+        config (dict): The core config values. Can be partial, other keys are ignored.
+        is_valid (callable): The test for a single IP or interface name. Clients should
+            use :func:`is_interface_format` as the daemon can be on another machine.
+
+    Returns:
+        dict: An error message for each invalid key.
+
+    """
+    errors = {}
+    for key in ('listen_interface', 'outgoing_interface'):
+        value = str(config.get(key) or '').strip()
+        # libtorrent accepts a comma-separated list but listen_interface can only be a
+        # single interface since the ports are appended to it.
+        names = value.split(',') if key == 'outgoing_interface' else [value]
+        if value and not all(is_valid(name.strip()) for name in names):
+            errors[key] = (
+                f'Invalid {key} (must be IP Address or Interface Name): {value}'
+            )
+    return errors
+
+
 def is_ip(ip):
     """A test to see if 'ip' is a valid IPv4 or IPv6 address.
 
@@ -1054,7 +1108,7 @@ def is_interface_name(name):
         try:
             socket.if_nametoindex(name)
         except OSError:
-            pass
+            return False
         else:
             return True
 
@@ -1066,11 +1120,8 @@ def is_interface_name(name):
         else:
             return any([name == a.name for a in adapters])
 
-    if windows_check():
-        regex = '^{[0-9A-Z]{8}-([0-9A-Z]{4}-){3}[0-9A-Z]{12}}$'
-        return bool(re.search(regex, str(name)))
-
-    return True
+    regex = '^{[0-9A-Z]{8}-([0-9A-Z]{4}-){3}[0-9A-Z]{12}}$'
+    return bool(re.search(regex, str(name)))
 
 
 def decode_bytes(byte_str, encoding='utf8'):

@@ -401,6 +401,16 @@ class ConsoleUIWithDaemonBaseTestCase(UIBaseTestCase):
         assert std_output.startswith('Setting "download_location" to: \'/downloads\'')
         assert std_output.endswith('Configuration value successfully updated.\n')
 
+    async def test_console_command_config_set_invalid_interface(self):
+        fd = StringFileDescriptor(sys.stdout)
+        self.patch_arg_command(['config --set listen_interface nope0'])
+        self.patch(sys, 'stdout', fd)
+
+        await self.exec_command()
+        std_output = fd.out.getvalue()
+        assert 'Invalid listen_interface' in std_output
+        assert 'successfully updated' not in std_output
+
 
 @pytest.mark.usefixtures('daemon', 'client', 'base_fixture')
 class TestConsoleScriptEntryWithDaemon(ConsoleUIWithDaemonBaseTestCase):

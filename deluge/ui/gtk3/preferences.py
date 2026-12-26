@@ -693,16 +693,12 @@ class Preferences(component.Component):
         new_core_config['random_outgoing_ports'] = self.builder.get_object(
             'chk_random_outgoing_ports'
         ).get_active()
-        incoming_address = self.builder.get_object('entry_interface').get_text().strip()
-        if deluge.common.is_interface(incoming_address) or not incoming_address:
-            new_core_config['listen_interface'] = incoming_address
-        outgoing_address = (
+        new_core_config['listen_interface'] = (
+            self.builder.get_object('entry_interface').get_text().strip()
+        )
+        new_core_config['outgoing_interface'] = (
             self.builder.get_object('entry_outgoing_interface').get_text().strip()
         )
-        if deluge.common.is_interface(outgoing_address) or not outgoing_address:
-            new_core_config['outgoing_interface'] = (
-                self.builder.get_object('entry_outgoing_interface').get_text().strip()
-            )
         new_core_config['peer_tos'] = self.builder.get_object(
             'entry_peer_tos'
         ).get_text()
@@ -890,6 +886,26 @@ class Preferences(component.Component):
             'spin_cache_expiry'
         ).get_value_as_int()
 
+        if client.connected():
+            # Catch typos before anything is applied, so they can be corrected. Only the
+            # daemon can check if the interface exists.
+            changed_config = {
+                key: value
+                for key, value in new_core_config.items()
+                if value != self.core_config.get(key)
+            }
+            errors = deluge.common.find_invalid_interfaces(
+                changed_config, is_valid=deluge.common.is_interface_format
+            )
+            if errors:
+                ErrorDialog(
+                    _('Invalid Preferences'),
+                    _('Correct these preferences before saving.'),
+                    parent=self.pref_dialog,
+                    details='\n'.join(errors.values()),
+                ).run()
+                return
+
         # Run plugin hook to apply preferences
         component.get('PluginManager').run_on_apply_prefs()
 
@@ -926,13 +942,26 @@ class Preferences(component.Component):
             # Only do this if we're connected to a daemon
             config_to_set = {}
             for key in new_core_config:
+                # Older daemons do not have all the keys
+                if key not in self.core_config:
+                    continue
                 # The values do not match so this needs to be updated
                 if self.core_config[key] != new_core_config[key]:
                     config_to_set[key] = new_core_config[key]
 
+            def on_set_config(errors):
+                # Older daemons do not validate the config and return None.
+                if errors:
+                    ErrorDialog(
+                        _('Invalid Preferences'),
+                        _('The daemon did not accept these preferences.'),
+                        parent=None if hide else self.pref_dialog,
+                        details='\n'.join(errors.values()),
+                    ).run()
+
             if config_to_set:
                 # Set each changed config value in the core
-                client.core.set_config(config_to_set)
+                client.core.set_config(config_to_set).addCallback(on_set_config)
                 client.force_call(True)
                 # Update the configuration
                 self.core_config.update(config_to_set)
