@@ -14,7 +14,11 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Security
 
+- Restrict daemon plugin upload, scan, enable, and disable RPCs to administrator accounts. (#524)
 - Require login for Web UI file uploads. (#525)
+- Bound compressed daemon RPC message expansion to prevent memory exhaustion. (#526)
+- Fix cross-site scripting (XSS) in Web UI Status tab. (#4024)
+- Fix infinite loop on negative string lengths and enforce a maximum nesting depth in bencode. (#499)
 - Fix plain-text passwords from older auth file entries being written to the daemon log. (#522)
 
 ### Deprecated
@@ -26,15 +30,21 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 
 - Add SSL torrents support for secure peer-to-peer connections (see [libtorrent docs](https://libtorrent.org/manual-ref.html#ssl-torrents)).
 - Add option to announce to trackers in all tiers, as uTorrent does. (#1395)
+- Add libtorrent 2.1 compatibility and fix libtorrent deprecation warnings. (#4030, #4036)
+- Add `All` filter to the Owner filter category. (#520)
 - Change password storage to scrypt hashes. Plain text passwords still work. (#2442)
 - Change Deluge deprecation warnings to go to the log instead of stderr. (#4014)
+- Change `core.set_config` to validate the listen and outgoing interfaces. Invalid values are not set and are returned with an error message. (#3540)
 - Fix large torrents being lost on daemon restart. (#483)
 - Fix auth file accounts with a named level, such as `ADMIN`, being ignored.
 - Fix torrent updates stopping after a failed torrent add. (#521)
 - Fix removed torrents getting stuck until a daemon restart. (#516)
 - Fix daemon sometimes hanging on shutdown.
 - Fix new torrents having a creation date off by the local timezone offset. (#4009)
-- Change `core.set_config` to validate the listen and outgoing interfaces. Invalid values are not set and are returned with an error message. (#3540)
+- Fix daemon crash (SIGSEGV) in alert polling by replacing the alert-poller thread with `set_alert_fd`. (#4023)
+- Fix client status cache desync and multi-client session race in status diffs. (#4020)
+- Fix error when looking up IPv6 peers with an IPv4-only GeoIP database and remove noisy tracebacks when a torrent is removed during status polling. (#506)
+- Fix slow startup time (especially in Console UI) caused by `inspect.stack()` in `overrides()`. (#511)
 
 ### GTK UI
 
@@ -43,9 +53,12 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix preferences not saving when connected to an older daemon.
 - Fix UI freeze on Wayland when opening the path chooser completion or stored paths popups. (#531)
 - Fix thin client checking interfaces on the local machine instead of the daemon's. (#3540)
+- Fix UI translations not loading on Windows and macOS. (#530)
 
 ### Web UI
 
+- Change polling to send only changed torrent fields per browser tab, reducing bandwidth. (#539)
+- Change date formatting to use the browser's system locale. (#480)
 - Fix daemon connections leaking on reconnect, which could stall the daemon. (#534)
 - Fix no error being shown for an invalid interface in preferences. (#3540)
 - Fix preferences unsupported by an older daemon. They are now disabled.
@@ -53,6 +66,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 ### Console UI
 
 - Add `rm -y` as the short form of `--confirm`.
+- Add `-f`/`--onlyfiles` option to `info` command to list full file paths. (#449)
 - Fix `pause *` and `resume *` never returning. (#513)
 - Fix chained commands not finding a just-added torrent.
 - Fix preferences checking interfaces on the local machine instead of the daemon's. (#3540)
@@ -63,18 +77,29 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Add `pkg_resources.resource_filename` fallback so older plugins work without setuptools. (#4014)
 - Change plugin loading to use `importlib` instead of `pkg_resources`. (#501)
 - Change plugin component names to lowercase. Matching ignores case. (#501)
+- Change built-in plugins packaging format from `.egg` to `.whl`. (#4025)
+
+### Execute plugin
+
+- Fix daemon stalls under heavy disk I/O by spawning commands off the reactor thread. (#540)
 
 ### Scheduler plugin
 
 - Fix Web UI error when saving preferences before opening the Scheduler tab.
 
+### Stats plugin
+
+- Add configurable legend overlay to GTK Stats graphs. (#528)
+
 ### Packaging
 
 - Add `cryptography` dependency. (#4008)
 - Change dev build versions to include the git hash, such as `2.2.1.dev65+g0522cc165`. (#4011)
+- Change minimum Twisted dependency to >= 22.1.0 and zope.interface to >= 5.4. (#4018)
 - Fix `deluge[all]` not installing `distro`, `pygeoip` and `windows-curses`. (#4007)
 - Remove `setuptools` runtime dependency. (#4014)
 - Remove `pyasn1` dependency. (#4007)
+- Remove `pyOpenSSL` and `pyxdg` dependencies. (#4018)
 
 ## 2.2.0 (2025-04-28)
 
