@@ -925,9 +925,7 @@ class Core(component.Component):
                     resolved_name.strip() != original_name.strip()
                     and deluge.common.is_interface_format(resolved_name.strip())
                 )
-                for original_name, resolved_name in zip(
-                    original_names, resolved_names
-                )
+                for original_name, resolved_name in zip(original_names, resolved_names)
             ):
                 del errors[key]
         for error in errors.values():
