@@ -882,20 +882,54 @@ class Core(component.Component):
             An empty dict if all the values are valid, otherwise an error message for
             each key with an invalid value. The invalid values are not set.
         """
-        errors = deluge.common.find_invalid_interfaces(config)
+        resolved_config = config.copy()
+        for key, value in resolved_config.items():
+            if key in ('listen_interface', 'outgoing_interface') and isinstance(
+                value, str
+            ):
+                if key == 'outgoing_interface':
+                    resolved_config[key] = ','.join(
+                        deluge.common.resolve_win_interface_name(name.strip())
+                        for name in value.split(',')
+                    )
+                else:
+                    resolved_config[key] = (
+                        deluge.common.resolve_win_interface_name(value)
+                    )
+
+        errors = deluge.common.find_invalid_interfaces(resolved_config)
+        for key in tuple(errors):
+            original = config.get(key)
+            resolved = resolved_config.get(key)
+            if not isinstance(original, str) or not isinstance(resolved, str):
+                continue
+
+            original_names = (
+                original.split(',') if key == 'outgoing_interface' else [original]
+            )
+            resolved_names = (
+                resolved.split(',') if key == 'outgoing_interface' else [resolved]
+            )
+            if len(original_names) == len(resolved_names) and all(
+                deluge.common.is_interface(resolved_name.strip())
+                or (
+                    resolved_name.strip() != original_name.strip()
+                    and deluge.common.is_interface_format(resolved_name.strip())
+                )
+                for original_name, resolved_name in zip(
+                    original_names, resolved_names
+                )
+            ):
+                del errors[key]
         for error in errors.values():
             log.warning('Config value not set: %s', error)
 
         # Load all the values into the configuration
-        for key, value in config.items():
+        for key, value in resolved_config.items():
             if self.read_only_config_keys and key in self.read_only_config_keys:
                 continue
             if key in errors:
                 continue
-            if key in ('listen_interface', 'outgoing_interface') and isinstance(
-                value, str
-            ):
-                value = deluge.common.resolve_win_interface_name(value)
             self.config[key] = value
 
         return errors
