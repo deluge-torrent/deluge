@@ -206,9 +206,7 @@ class PreferencesManager(component.Component):
             deluge.common.resolve_win_interface_name(interface.strip())
             for interface in (value or '').split(',')
         ]
-        self.core.apply_session_settings(
-            {'outgoing_interfaces': ','.join(interfaces)}
-        )
+        self.core.apply_session_settings({'outgoing_interfaces': ','.join(interfaces)})
 
     def _on_set_random_port(self, key, value):
         self.__set_listen_on()
