@@ -470,6 +470,29 @@ class TestCore(BaseTestCase):
         assert self.core.get_config_values(['foo', 'abc']) == {'foo': 10, 'abc': 'def'}
         assert self.core.get_config_value('foobar') == 'barfoo'
 
+    def test_set_config_resolves_interface_names(self, monkeypatch):
+        interface_guids = {
+            'Ethernet': '{EB51199A-A725-5138-3A29-3529A3D419F7}',
+            'Wi-Fi': '{AB51199A-A725-5138-3A29-3529A3D419F7}',
+        }
+        monkeypatch.setattr(
+            deluge.common,
+            'resolve_win_interface_name',
+            lambda value: interface_guids.get(value, value),
+        )
+
+        self.core.set_config(
+            {'listen_interface': 'Ethernet', 'outgoing_interface': 'Wi-Fi'}
+        )
+
+        assert (
+            self.core.get_config_value('listen_interface')
+            == interface_guids['Ethernet']
+        )
+        assert (
+            self.core.get_config_value('outgoing_interface') == interface_guids['Wi-Fi']
+        )
+
     def test_read_only_config_keys(self):
         key = 'max_upload_speed'
         self.core.read_only_config_keys = [key]
