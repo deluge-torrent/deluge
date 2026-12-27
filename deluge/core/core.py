@@ -883,19 +883,28 @@ class Core(component.Component):
             each key with an invalid value. The invalid values are not set.
         """
         resolved_config = config.copy()
-        for key, value in resolved_config.items():
-            if key in ('listen_interface', 'outgoing_interface') and isinstance(
-                value, str
-            ):
-                if key == 'outgoing_interface':
-                    resolved_config[key] = ','.join(
-                        deluge.common.resolve_win_interface_name(name.strip())
-                        for name in value.split(',')
-                    )
-                else:
-                    resolved_config[key] = (
-                        deluge.common.resolve_win_interface_name(value)
-                    )
+        stored_config = config.copy()
+        for key, value in config.items():
+            if not isinstance(value, str):
+                continue
+
+            if key == 'outgoing_interface':
+                resolved_names = [
+                    deluge.common.resolve_win_interface_name(name.strip())
+                    for name in value.split(',')
+                ]
+                resolved_config[key] = ','.join(resolved_names)
+                original_names = [name.strip() for name in value.split(',')]
+                if any(
+                    resolved != original
+                    for resolved, original in zip(resolved_names, original_names)
+                ):
+                    stored_config[key] = resolved_config[key]
+            elif key == 'listen_interface':
+                resolved = deluge.common.resolve_win_interface_name(value.strip())
+                resolved_config[key] = resolved
+                if resolved != value.strip():
+                    stored_config[key] = resolved
 
         errors = deluge.common.find_invalid_interfaces(resolved_config)
         for key in tuple(errors):
@@ -925,7 +934,7 @@ class Core(component.Component):
             log.warning('Config value not set: %s', error)
 
         # Load all the values into the configuration
-        for key, value in resolved_config.items():
+        for key, value in stored_config.items():
             if self.read_only_config_keys and key in self.read_only_config_keys:
                 continue
             if key in errors:
