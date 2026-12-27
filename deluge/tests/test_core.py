@@ -470,6 +470,56 @@ class TestCore(BaseTestCase):
         assert self.core.get_config_values(['foo', 'abc']) == {'foo': 10, 'abc': 'def'}
         assert self.core.get_config_value('foobar') == 'barfoo'
 
+    def test_set_config_resolves_interface_names(self, monkeypatch):
+        interface_guids = {
+            'Ethernet': '{EB51199A-A725-5138-3A29-3529A3D419F7}',
+            'Wi-Fi': '{AB51199A-A725-5138-3A29-3529A3D419F7}',
+        }
+        monkeypatch.setattr(
+            deluge.common,
+            'resolve_win_interface_name',
+            lambda value: interface_guids.get(value, value),
+        )
+
+        self.core.set_config(
+            {'listen_interface': 'Ethernet', 'outgoing_interface': 'Wi-Fi'}
+        )
+
+        assert (
+            self.core.get_config_value('listen_interface')
+            == interface_guids['Ethernet']
+        )
+        assert (
+            self.core.get_config_value('outgoing_interface') == interface_guids['Wi-Fi']
+        )
+
+    def test_preferences_manager_resolves_comma_separated_outgoing_interfaces(
+        self, monkeypatch
+    ):
+        interface_guids = {
+            'Ethernet 2': '{EB51199A-A725-5138-3A29-3529A3D419F7}',
+            'Mullvad VPN': '{AB51199A-A725-5138-3A29-3529A3D419F7}',
+        }
+        monkeypatch.setattr(
+            deluge.common,
+            'resolve_win_interface_name',
+            lambda value: interface_guids.get(value, value),
+        )
+        applied_settings = []
+        monkeypatch.setattr(
+            self.core, 'apply_session_settings', applied_settings.append
+        )
+
+        self.core.preferencesmanager._on_set_outgoing_interface(
+            'outgoing_interface', 'Ethernet 2, Mullvad VPN'
+        )
+
+        assert applied_settings == [
+            {
+                'outgoing_interfaces': ','.join(interface_guids.values()),
+            }
+        ]
+
     def test_read_only_config_keys(self):
         key = 'max_upload_speed'
         self.core.read_only_config_keys = [key]
