@@ -28,6 +28,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Core
 
+- Add support for Windows network interface "nice names" (e.g. Ethernet, Wi-Fi). (#473)
 - Add SSL torrents support for secure peer-to-peer connections (see [libtorrent docs](https://libtorrent.org/manual-ref.html#ssl-torrents)).
 - Add option to announce to trackers in all tiers, as uTorrent does. (#1395)
 - Add libtorrent 2.1 compatibility and fix libtorrent deprecation warnings. (#4030, #4036)

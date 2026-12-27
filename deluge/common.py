@@ -991,7 +991,7 @@ def is_interface_format(interface):
     # Only digits and dots, so this is a mistyped IP and not a name.
     if re.fullmatch(r'\d+(\.\d*)+', interface):
         return False
-    return bool(re.fullmatch(r'[^\s,:/\[\]]+', interface))
+    return bool(re.fullmatch(r'[^\s,:/\[\]]+(?: +[^\s,:/\[\]]+)*', interface))
 
 
 def find_invalid_interfaces(config, is_valid=is_interface):

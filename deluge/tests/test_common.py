@@ -156,6 +156,9 @@ class TestCommon:
             'eth0',
             'eth0.100',
             'br-1a2b3c',
+            'Local Area Connection',
+            'Ethernet 2',
+            'Mullvad VPN',
             '{7A30AE62-23ZA-3744-Z844-A5B042524871}',
         ],
     )
@@ -164,7 +167,15 @@ class TestCommon:
 
     @pytest.mark.parametrize(
         'interface',
-        ['', '127.', '192.168.1.300', '2001:db8:', 'eth 0', 'eth0,eth1', '10.0.0.0/8'],
+        [
+            '',
+            '127.',
+            '192.168.1.300',
+            '2001:db8:',
+            'eth\t0',
+            'eth0,eth1',
+            '10.0.0.0/8',
+        ],
     )
     def test_is_interface_format_malformed(self, interface):
         assert not is_interface_format(interface)

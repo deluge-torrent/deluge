@@ -202,9 +202,13 @@ class PreferencesManager(component.Component):
 
     def _on_set_outgoing_interface(self, key, value):
         """Set interface name or IP address for outgoing BitTorrent connections."""
-        value = value.strip() if value else ''
-        value = deluge.common.resolve_win_interface_name(value)
-        self.core.apply_session_settings({'outgoing_interfaces': value})
+        interfaces = [
+            deluge.common.resolve_win_interface_name(interface.strip())
+            for interface in (value or '').split(',')
+        ]
+        self.core.apply_session_settings(
+            {'outgoing_interfaces': ','.join(interfaces)}
+        )
 
     def _on_set_random_port(self, key, value):
         self.__set_listen_on()
