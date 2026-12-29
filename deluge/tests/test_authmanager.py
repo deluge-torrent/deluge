@@ -96,6 +96,32 @@ class TestAuthManager(BaseTestCase):
         self.auth.update_account('test', 'newpass', 'ADMIN')
         assert self.auth.authorize('test', 'newpass') == AUTH_LEVEL_ADMIN
 
+    def test_update_account_blank_password_unchanged(self):
+        self.auth.create_account('test', 'testpass', 'ADMIN')
+
+        self.auth.update_account('test', '', 'NORMAL')
+        assert self.auth.authorize('test', 'testpass') == AUTH_LEVEL_NORMAL
+
+    def test_update_localclient_blank_password_unchanged(self):
+        username, password = get_localhost_auth()
+
+        self.auth.update_account(username, '', 'ADMIN')
+        assert get_localhost_auth() == (username, password)
+        assert self.auth.authorize(username, password) == AUTH_LEVEL_ADMIN
+
+    def test_get_known_accounts_withholds_passwords(self):
+        self.auth.create_account('test', 'testpass', 'NORMAL')
+
+        accounts = self.auth.get_known_accounts()
+        assert {account['username'] for account in accounts} == {'localclient', 'test'}
+        assert all(account['password'] == '' for account in accounts)
+
+        # The withheld passwords must not end up in the auth file.
+        self.auth.write_auth_file()
+        username, password = get_localhost_auth()
+        assert self.auth.authorize(username, password) == AUTH_LEVEL_ADMIN
+        assert self.auth.authorize('test', 'testpass') == AUTH_LEVEL_NORMAL
+
     @pytest.mark.parametrize('password', ['testpass', '$testpa$$', 'test:pass'])
     def test_password_hashed(self, password):
         """Test account password is hashed with scrypt method."""

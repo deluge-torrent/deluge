@@ -249,7 +249,6 @@ class AccountDialog(BaseDialog):
     def __init__(
         self,
         username=None,
-        password=None,
         authlevel=None,
         levels_mapping=None,
         parent=None,
@@ -321,11 +320,9 @@ class AccountDialog(BaseDialog):
         if username:
             self.username_entry.set_text(username)
             self.username_entry.set_editable(False)
+            self.password_entry.set_placeholder_text(_('Leave blank to keep current'))
         else:
             self.set_focus(self.username_entry)
-
-        if password:
-            self.password_entry.set_text(username)
 
         self.vbox.show_all()
 

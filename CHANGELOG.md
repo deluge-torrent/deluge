@@ -20,6 +20,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix cross-site scripting (XSS) in Web UI Status tab. (#4024)
 - Fix infinite loop on negative string lengths and enforce a maximum nesting depth in bencode. (#499)
 - Fix plain-text passwords from older auth file entries being written to the daemon log. (#522)
+- Stop sending account passwords and password hashes to clients in `core.get_known_accounts`.
 
 ### Deprecated
 
@@ -34,6 +35,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Add libtorrent 2.1 compatibility and fix libtorrent deprecation warnings. (#4030, #4036)
 - Add `All` filter to the Owner filter category. (#520)
 - Change password storage to scrypt hashes. Plain text passwords still work. (#2442)
+- Change `core.update_account` to keep the current password when it is blank.
 - Change Deluge deprecation warnings to go to the log instead of stderr. (#4014)
 - Change `core.set_config` to validate the listen and outgoing interfaces. Invalid values are not set and are returned with an error message. (#3540)
 - Change status diffs to include plugin status fields so unchanged plugin values are not resent on every poll. (#518)
@@ -54,6 +56,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 ### GTK UI
 
 - Fix passwords being ignored in dialogs such as Tray Password and Connection Manager.
+- Fix editing an account resetting its password to the username.
 - Fix preferences unsupported by an older daemon. They are now disabled.
 - Fix preferences not saving when connected to an older daemon.
 - Fix UI freeze on Wayland when opening the path chooser completion or stored paths popups. (#531)

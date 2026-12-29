@@ -147,10 +147,14 @@ class AuthManager(component.Component):
     def has_account(self, username: str) -> bool:
         return username in self.__auth
 
-    def get_known_accounts(self):
-        """Returns a list of known deluge usernames."""
+    def get_known_accounts(self) -> list[dict[str, str | int]]:
+        """Returns a list of known deluge accounts.
+
+        Passwords are withheld. The key stays, as a blank string, because older
+        clients expect it.
+        """
         self.__load_auth_file()
-        return [account.data() for account in self.__auth.values()]
+        return [{**account.data(), 'password': ''} for account in self.__auth.values()]
 
     def create_account(self, username: str, password: str, authlevel: str) -> bool:
         password_hash = generate_password_hash(password)
@@ -170,18 +174,19 @@ class AuthManager(component.Component):
             raise ex
 
     def update_account(self, username: str, password: str, authlevel: str) -> bool:
-        # If the username is 'localclient', we don't hash the password
-        # to keep compatability with the current localclient autologin.
-        password_hash = None
-        if username != 'localclient':
-            password_hash = generate_password_hash(password)
+        """Updates an account. A blank password keeps the current one."""
         if username not in self.__auth:
             raise AuthManagerError('Username not known', username)
         if authlevel not in AUTH_LEVELS_MAPPING:
             raise AuthManagerError('Invalid auth level: %s' % authlevel, username)
         try:
             self.__auth[username].username = username
-            self.__auth[username].password = password_hash or password
+            if password:
+                # localclient stays in plaintext, to keep compatibility with the
+                # current localclient autologin.
+                if username != 'localclient':
+                    password = generate_password_hash(password)
+                self.__auth[username].password = password
             self.__auth[username].authlevel = AUTH_LEVELS_MAPPING[authlevel]
             self.write_auth_file()
             return True

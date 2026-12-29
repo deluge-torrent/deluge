@@ -1442,15 +1442,18 @@ class Preferences(component.Component):
 
         dialog = AccountDialog(
             model[itr][ACCOUNTS_USERNAME],
-            model[itr][ACCOUNTS_PASSWORD],
             model[itr][ACCOUNTS_LEVEL],
             levels_mapping=client.auth_levels_mapping,
             parent=self.pref_dialog,
         )
 
         def dialog_finished(response_id):
+            # Daemons up to 2.2.0 send the password and need it back to keep it.
+            # Newer ones send a blank, which they treat as unchanged.
+            password = dialog.account.password or model[itr][ACCOUNTS_PASSWORD]
+
             def update_ok(rc):
-                model.set_value(itr, ACCOUNTS_PASSWORD, dialog.account.username)
+                model.set_value(itr, ACCOUNTS_PASSWORD, password)
                 model.set_value(itr, ACCOUNTS_LEVEL, dialog.account.authlevel)
 
             def update_fail(failure):
@@ -1464,7 +1467,7 @@ class Preferences(component.Component):
             if response_id == Gtk.ResponseType.OK:
                 client.core.update_account(
                     dialog.account.username,
-                    dialog.account.password,
+                    password,
                     dialog.account.authlevel,
                 ).addCallback(update_ok).addErrback(update_fail)
 
