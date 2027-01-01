@@ -56,6 +56,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix UI freeze on Wayland when opening the path chooser completion or stored paths popups. (#531)
 - Fix thin client checking interfaces on the local machine instead of the daemon's. (#3540)
 - Fix UI translations not loading on Windows and macOS. (#530)
+- Fix main window restoring off-screen when saved y-position is -32000. (#4041)
 
 ### Web UI
 
