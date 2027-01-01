@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 from twisted.internet import defer, reactor, threads
 from twisted.internet.defer import Deferred, DeferredList
-from twisted.internet.task import LoopingCall
+from twisted.internet.task import LoopingCall, deferLater
 from twisted.python.threadpool import ThreadPool
 
 import deluge.component as component
@@ -33,6 +33,7 @@ from deluge.common import (
     is_magnet,
 )
 from deluge.configmanager import ConfigManager, get_config_dir
+from deluge.core import filecopy
 from deluge.core.authmanager import AUTH_LEVEL_ADMIN
 from deluge.core.torrent import Torrent, TorrentOptions, sanitize_filepath
 from deluge.decorators import maybe_coroutine
@@ -223,6 +224,7 @@ class TorrentManager(component.Component):
             'file_prio',
             'storage_moved',
             'storage_moved_failed',
+            'cache_flushed',
             'state_update',
             'state_changed',
             'save_resume_data',
@@ -274,11 +276,16 @@ class TorrentManager(component.Component):
         if self.prev_status_cleanup_loop.running:
             self.prev_status_cleanup_loop.stop()
 
+        # Abort moves that have not completed. The source files are kept, which is
+        # where the state saved below may still point to.
+        for torrent in self.torrents.values():
+            torrent.cancel_copy_move()
+
         if self.status_threadpool is not None:
             self.status_threadpool.stop()
 
         # Save state on shutdown
-        await self.save_state()
+        await self.save_state_now()
 
         self.session.pause()
 
@@ -774,6 +781,7 @@ class TorrentManager(component.Component):
 
         # Emit the signal to the clients
         component.get('EventManager').emit(PreTorrentRemovedEvent(torrent_id))
+        moved_files = torrent.cancel_copy_move()
 
         try:
             self.session.remove_torrent(torrent.handle, 1 if remove_data else 0)
@@ -784,6 +792,12 @@ class TorrentManager(component.Component):
                 log.warning('Error removing torrent: %s', ex)
                 return False
             log.warning('Removing torrent with an invalid handle: %s', ex)
+
+        if remove_data and moved_files:
+            # libtorrent only removes the copy that it was told to use.
+            threads.deferToThread(
+                filecopy.remove_moved_files, moved_files.sources, moved_files.source
+            )
 
         # Remove fastresume data if it is exists
         self.resume_data.pop(torrent_id, None)
@@ -997,9 +1011,12 @@ class TorrentManager(component.Component):
         Note:
             If a save task is already running, this call is ignored.
 
+        Returns:
+            Deferred: Fires with whether the current state was saved.
+
         """
         if self.is_saving_state:
-            return defer.succeed(None)
+            return defer.succeed(False)
         self.is_saving_state = True
         d = threads.deferToThread(self._save_state)
 
@@ -1007,17 +1024,32 @@ class TorrentManager(component.Component):
             self.is_saving_state = False
             if self.save_state_timer.running:
                 self.save_state_timer.reset()
+            return arg is True
 
         d.addBoth(on_state_saved)
         return d
 
+    async def save_state_now(self):
+        """Save the current state, after any save that is already running.
+
+        Returns:
+            bool: Whether the state was saved.
+        """
+        while self.is_saving_state:
+            await deferLater(reactor, 0.05)
+        return await self.save_state()
+
     def _save_state(self):
-        """Save the state of the TorrentManager to the torrents.state file."""
+        """Save the state of the TorrentManager to the torrents.state file.
+
+        Returns:
+            bool: Whether the file has the current state.
+        """
         state = self.create_state()
 
         # If the state hasn't changed, no need to save it
         if self.prev_saved_state == state:
-            return
+            return True
 
         filename = 'torrents.state'
         filepath = os.path.join(self.state_dir, filename)
@@ -1032,7 +1064,7 @@ class TorrentManager(component.Component):
                 os.fsync(_file.fileno())
         except (OSError, pickle.PicklingError) as ex:
             log.error('Unable to save %s: %s', filename, ex)
-            return
+            return False
 
         try:
             log.debug('Creating backup of %s at: %s', filename, filepath_bak)
@@ -1042,17 +1074,19 @@ class TorrentManager(component.Component):
                 os.rename(filepath, filepath_bak)
         except OSError as ex:
             log.error('Unable to backup %s to %s: %s', filepath, filepath_bak, ex)
-            return
+            return False
 
         try:
             log.debug('Saving %s to: %s', filename, filepath)
             os.rename(filepath_tmp, filepath)
             self.prev_saved_state = state
+            return True
         except OSError as ex:
             log.error('Failed to set new state file %s: %s', filepath, ex)
             if os.path.isfile(filepath_bak):
                 log.info('Restoring backup of state from: %s', filepath_bak)
                 os.rename(filepath_bak, filepath)
+            return False
 
     def save_resume_data(self, torrent_ids=None, flush_disk_cache=False):
         """Saves torrents resume data.
@@ -1507,12 +1541,22 @@ class TorrentManager(component.Component):
 
         torrent.set_download_location(os.path.normpath(alert.storage_path()))
         torrent.set_move_completed(False)
+        torrent.on_storage_moved()
         torrent.update_state()
 
         if torrent_id in self.waiting_on_finish_moving:
             self.waiting_on_finish_moving.remove(torrent_id)
             torrent.is_finished = True
             component.get('EventManager').emit(TorrentFinishedEvent(torrent_id))
+
+    def on_alert_cache_flushed(self, alert):
+        """Alert handler for libtorrent cache_flushed_alert"""
+        try:
+            torrent = self.torrents[str(alert.handle.info_hash())]
+        except (RuntimeError, KeyError):
+            return
+
+        torrent.on_cache_flushed()
 
     def on_alert_storage_moved_failed(self, alert):
         """Alert handler for libtorrent storage_moved_failed_alert"""
@@ -1525,11 +1569,16 @@ class TorrentManager(component.Component):
         log.warning('on_alert_storage_moved_failed: %s', decode_bytes(alert.message()))
         # Set an Error message and pause the torrent
         alert_msg = decode_bytes(alert.message()).split(':', 1)[1].strip()
+        torrent.on_storage_move_failed()
         torrent.force_error_state('Failed to move download folder: %s' % alert_msg)
+        self.on_move_storage_failed(torrent_id)
 
+    def on_move_storage_failed(self, torrent_id):
+        """Finish a torrent whose move to the completed folder failed."""
         if torrent_id in self.waiting_on_finish_moving:
             self.waiting_on_finish_moving.remove(torrent_id)
-            torrent.is_finished = True
+            if torrent_id in self.torrents:
+                self.torrents[torrent_id].is_finished = True
             component.get('EventManager').emit(TorrentFinishedEvent(torrent_id))
 
     def on_alert_torrent_resumed(self, alert):
