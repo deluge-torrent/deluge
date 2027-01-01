@@ -8,6 +8,7 @@
 
 import argparse
 import sys
+from base64 import b64encode
 from io import StringIO
 from unittest import mock
 
@@ -22,6 +23,7 @@ import deluge.ui.web.server
 from deluge.common import get_localhost_auth, windows_check
 from deluge.conftest import BaseTestCase
 from deluge.ui import ui_entry
+from deluge.ui.client import client
 from deluge.ui.web.server import DelugeWeb
 
 from . import common
@@ -390,6 +392,22 @@ class ConsoleUIWithDaemonBaseTestCase(UIBaseTestCase):
         std_output = fd.out.getvalue()
         assert std_output.startswith('Total upload: ')
         assert std_output.endswith(' Moving: 0\n')
+
+    @pytest.mark.parametrize('state, listed', [('Paused', True), ('Seeding', False)])
+    async def test_console_command_info_state(self, state, listed):
+        filename = common.get_test_data_file('test.torrent')
+        with open(filename, 'rb') as _file:
+            filedump = b64encode(_file.read())
+        torrent_id = await client.core.add_torrent_file(
+            'test.torrent', filedump, {'add_paused': True}
+        )
+        self.patch_arg_command([f'info --state {state}'])
+        fd = StringFileDescriptor(sys.stdout)
+        self.patch(sys, 'stdout', fd)
+
+        await self.exec_command()
+
+        assert (torrent_id in fd.out.getvalue()) == listed
 
     async def test_console_command_config_set_download_location(self):
         fd = StringFileDescriptor(sys.stdout)
