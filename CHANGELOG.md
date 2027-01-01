@@ -36,6 +36,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Change password storage to scrypt hashes. Plain text passwords still work. (#2442)
 - Change Deluge deprecation warnings to go to the log instead of stderr. (#4014)
 - Change `core.set_config` to validate the listen and outgoing interfaces. Invalid values are not set and are returned with an error message. (#3540)
+- Change status diffs to include plugin status fields so unchanged plugin values are not resent on every poll. (#518)
 - Fix large torrents being lost on daemon restart. (#483)
 - Fix auth file accounts with a named level, such as `ADMIN`, being ignored.
 - Fix torrent updates stopping after a failed torrent add. (#521)
@@ -48,6 +49,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix skipped files being downloaded when first and last pieces are prioritized. (#4043)
 - Fix daemon stalls on tracker replies by deferring scrape checks to the next state update. (#538)
 - Fix slow startup time (especially in Console UI) caused by `inspect.stack()` in `overrides()`. (#511)
+- Fix daemon stalls when viewing Peers/Files tabs or moving torrents by fetching slow status keys off the reactor thread. (#537)
 
 ### GTK UI
 
