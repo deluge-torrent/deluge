@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from twisted.internet import reactor, task
 
+from deluge._libtorrent import lt
 from deluge.common import create_localclient_account
 from deluge.config import Config
 from deluge.conftest import BaseTestCase
@@ -123,9 +124,15 @@ async def _create_daemon_and_client(daemon_factory, config_dir):
     # Open SSL port and set the certificate location in Deluge configuration
     config = Config('core.conf', config_dir=config_dir)
     config.set_item('ssl_torrents', True)
-    # Allow libtorrent to fall back to an OS-assigned port if the random port
-    # collides with a Windows excluded port range or an already-bound port.
-    config.set_item('listen_use_sys_port', True)
+    config.set_item('listen_interface', '127.0.0.1')
+    if hasattr(lt.session, 'ssl_listen_port'):
+        # Ask the OS directly for free ephemeral ports to avoid Windows excluded
+        # port ranges (WSAEACCES), which listen_system_port_fallback won't retry.
+        config.set_item('random_port', False)
+        config.set_item('listen_ports', [0, 0])
+        config.set_item('ssl_listen_ports', [0, 0])
+    else:
+        config.set_item('listen_use_sys_port', True)
     config.save()
 
     # Pre-create the authentication credentials
@@ -197,6 +204,17 @@ class TestSslTorrents(BaseTestCase):
             seeder_conf = await seeder.core.get_config()
             seeder_port = seeder_conf['listen_random_port'] + 1
         assert seeder_port > 0, f'Seeder failed to bind SSL listen port: {seeder_port}'
+
+        # Wait for the seeder's torrents to finish checking and enter Seeding
+        # before connecting the leecher, otherwise the seeder drops the incoming
+        # SSL connection while the torrent is still Queued/Paused.
+        for _ in range(50):
+            seeder_status = await seeder.core.get_torrents_status(
+                {'id': list(torrent_ids.values())}, ['state']
+            )
+            if all(status['state'] == 'Seeding' for status in seeder_status.values()):
+                break
+            await task.deferLater(reactor, 0.1, lambda: None)
 
         for torrent_id in torrent_ids.values():
             await leecher.core.connect_peer(torrent_id, '127.0.0.1', seeder_port)

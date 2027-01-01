@@ -7,14 +7,18 @@
 import os
 import sys
 import tarfile
+from unittest import mock
+from unittest.mock import MagicMock, patch
 from urllib.parse import quote_plus
 
 import pytest
 
+import deluge.common
 from deluge.common import (
     VersionSplit,
     archive_files,
     fdate,
+    find_invalid_interfaces,
     fpcnt,
     fpeer,
     fsize,
@@ -24,6 +28,7 @@ from deluge.common import (
     get_path_size,
     is_infohash,
     is_interface,
+    is_interface_format,
     is_interface_name,
     is_ip,
     is_ipv4,
@@ -31,6 +36,7 @@ from deluge.common import (
     is_magnet,
     is_url,
     parse_human_size,
+    resolve_win_interface_name,
     windows_check,
 )
 
@@ -131,6 +137,68 @@ class TestCommon:
             assert not is_interface('127.')
             assert not is_interface('eth01101')
 
+    def test_is_interface_name_unknown_without_ifaddr(self):
+        """Ensure the optional ifaddr is not needed to reject a name on non-Windows."""
+        with (
+            mock.patch.object(deluge.common, 'windows_check', return_value=False),
+            mock.patch.object(deluge.common, 'ifaddr', None),
+            mock.patch.object(
+                deluge.common.socket, 'if_nametoindex', side_effect=OSError
+            ),
+        ):
+            assert not is_interface_name('eth01101')
+
+    @pytest.mark.parametrize(
+        'interface',
+        [
+            '192.0.2.0',
+            '2001:db8::',
+            'eth0',
+            'eth0.100',
+            'br-1a2b3c',
+            'Local Area Connection',
+            'Ethernet 2',
+            'Mullvad VPN',
+            '{7A30AE62-23ZA-3744-Z844-A5B042524871}',
+        ],
+    )
+    def test_is_interface_format(self, interface):
+        assert is_interface_format(interface)
+
+    @pytest.mark.parametrize(
+        'interface',
+        [
+            '',
+            '127.',
+            '192.168.1.300',
+            '2001:db8:',
+            'eth\t0',
+            'eth0,eth1',
+            '10.0.0.0/8',
+        ],
+    )
+    def test_is_interface_format_malformed(self, interface):
+        assert not is_interface_format(interface)
+
+    def test_find_invalid_interfaces(self):
+        def find(**config):
+            return list(find_invalid_interfaces(config, is_valid=is_interface_format))
+
+        assert find() == []
+        assert find(listen_interface='', outgoing_interface=None) == []
+        assert find(listen_interface=' eth0 ', outgoing_interface='eth0, tun0') == []
+        assert find(listen_interface='127.', dht=True) == ['listen_interface']
+        assert find(outgoing_interface='eth0,127.') == ['outgoing_interface']
+        # The ports are appended to listen_interface so it cannot be a list.
+        assert find(listen_interface='eth0,tun0') == ['listen_interface']
+
+    def test_find_invalid_interfaces_not_found(self):
+        config = {'listen_interface': 'nope0'}
+        assert find_invalid_interfaces(config, is_valid=is_interface_format) == {}
+        errors = find_invalid_interfaces(config)
+        assert list(errors) == ['listen_interface']
+        assert errors['listen_interface'].endswith(': nope0')
+
     def test_version_split(self):
         assert VersionSplit('1.2.2') == VersionSplit('1.2.2')
         assert VersionSplit('1.2.1') < VersionSplit('1.2.2')
@@ -228,3 +296,79 @@ class TestCommon:
         assert result['info_hash'] == '953bad769164e8482c7785a21d12166f94b9e14d'
         assert result['trackers'][tracker1] == 1
         assert result['trackers'][tracker2] == 2
+
+    @patch('deluge.common.is_interface', return_value=True)
+    @patch('deluge.common.windows_check', return_value=True)
+    @patch('deluge.common.ifaddr')
+    def test_resolve_win_interface_nice_name(
+        self, mock_ifaddr, mock_windows, mock_is_interface
+    ):
+        guid = '{EB51199A-A725-5138-3A29-3529A3D419F7}'
+        adapter = MagicMock(name='adapter')
+        adapter.name = guid
+        adapter.nice_name = 'Ethernet'
+        adapter.ips = []
+        mock_ifaddr.get_adapters.return_value = [adapter]
+
+        assert resolve_win_interface_name('Ethernet') == guid
+        mock_ifaddr.get_adapters.assert_called_once_with()
+
+    @patch('deluge.common.is_interface', return_value=True)
+    @patch('deluge.common.windows_check', return_value=True)
+    @patch('deluge.common.ifaddr')
+    def test_resolve_win_interface_ip_nice_name(
+        self, mock_ifaddr, mock_windows, mock_is_interface
+    ):
+        guid = '{EB51199A-A725-5138-3A29-3529A3D419F7}'
+        adapter = MagicMock()
+        adapter.name = guid
+        adapter.nice_name = 'Ethernet'
+        adapter.ips = [MagicMock(nice_name='Wi-Fi')]
+        mock_ifaddr.get_adapters.return_value = [adapter]
+
+        assert resolve_win_interface_name('Wi-Fi') == guid
+        mock_ifaddr.get_adapters.assert_called_once_with()
+
+    @pytest.mark.parametrize(
+        'interface',
+        [
+            '{EB51199A-A725-5138-3A29-3529A3D419F7}',
+            '192.0.2.1',
+            '2001:db8::1',
+        ],
+    )
+    @patch('deluge.common.is_interface', return_value=True)
+    @patch('deluge.common.windows_check', return_value=True)
+    @patch('deluge.common.ifaddr')
+    def test_resolve_win_interface_passthrough(
+        self, mock_ifaddr, mock_windows, mock_is_interface, interface
+    ):
+        assert resolve_win_interface_name(interface) == interface
+        mock_ifaddr.get_adapters.assert_not_called()
+
+    @patch('deluge.common.is_interface', return_value=True)
+    @patch('deluge.common.windows_check', return_value=False)
+    @patch('deluge.common.ifaddr')
+    def test_resolve_win_interface_non_windows(
+        self, mock_ifaddr, mock_windows, mock_is_interface
+    ):
+        assert resolve_win_interface_name('Ethernet') == 'Ethernet'
+        mock_ifaddr.get_adapters.assert_not_called()
+
+    @patch('deluge.common.is_interface', return_value=True)
+    @patch('deluge.common.windows_check', return_value=True)
+    @patch('deluge.common.ifaddr')
+    def test_resolve_win_interface_unknown(
+        self, mock_ifaddr, mock_windows, mock_is_interface
+    ):
+        mock_ifaddr.get_adapters.return_value = []
+        assert resolve_win_interface_name('Unknown Adapter') == 'Unknown Adapter'
+
+    @patch('deluge.common.is_interface', return_value=True)
+    @patch('deluge.common.windows_check', return_value=True)
+    @patch('deluge.common.ifaddr')
+    def test_resolve_win_interface_oserror(
+        self, mock_ifaddr, mock_windows, mock_is_interface
+    ):
+        mock_ifaddr.get_adapters.side_effect = OSError
+        assert resolve_win_interface_name('Ethernet') == 'Ethernet'

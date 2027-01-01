@@ -470,6 +470,56 @@ class TestCore(BaseTestCase):
         assert self.core.get_config_values(['foo', 'abc']) == {'foo': 10, 'abc': 'def'}
         assert self.core.get_config_value('foobar') == 'barfoo'
 
+    def test_set_config_resolves_interface_names(self, monkeypatch):
+        interface_guids = {
+            'Ethernet': '{EB51199A-A725-5138-3A29-3529A3D419F7}',
+            'Wi-Fi': '{AB51199A-A725-5138-3A29-3529A3D419F7}',
+        }
+        monkeypatch.setattr(
+            deluge.common,
+            'resolve_win_interface_name',
+            lambda value: interface_guids.get(value, value),
+        )
+
+        self.core.set_config(
+            {'listen_interface': 'Ethernet', 'outgoing_interface': 'Wi-Fi'}
+        )
+
+        assert (
+            self.core.get_config_value('listen_interface')
+            == interface_guids['Ethernet']
+        )
+        assert (
+            self.core.get_config_value('outgoing_interface') == interface_guids['Wi-Fi']
+        )
+
+    def test_preferences_manager_resolves_comma_separated_outgoing_interfaces(
+        self, monkeypatch
+    ):
+        interface_guids = {
+            'Ethernet 2': '{EB51199A-A725-5138-3A29-3529A3D419F7}',
+            'Mullvad VPN': '{AB51199A-A725-5138-3A29-3529A3D419F7}',
+        }
+        monkeypatch.setattr(
+            deluge.common,
+            'resolve_win_interface_name',
+            lambda value: interface_guids.get(value, value),
+        )
+        applied_settings = []
+        monkeypatch.setattr(
+            self.core, 'apply_session_settings', applied_settings.append
+        )
+
+        self.core.preferencesmanager._on_set_outgoing_interface(
+            'outgoing_interface', 'Ethernet 2, Mullvad VPN'
+        )
+
+        assert applied_settings == [
+            {
+                'outgoing_interfaces': ','.join(interface_guids.values()),
+            }
+        ]
+
     def test_read_only_config_keys(self):
         key = 'max_upload_speed'
         self.core.read_only_config_keys = [key]
@@ -480,6 +530,42 @@ class TestCore(BaseTestCase):
         assert old_value == new_value
 
         self.core.read_only_config_keys = None
+
+    @pytest.mark.parametrize(
+        'key, value',
+        [
+            ('listen_interface', 'nope0'),
+            ('listen_interface', '127.'),
+            ('listen_interface', '127.0.0.1,127.0.0.1'),
+            ('outgoing_interface', 'nope0'),
+            ('outgoing_interface', '127.0.0.1,nope0'),
+        ],
+    )
+    def test_set_config_invalid_interface(self, key, value):
+        self.core.set_config({key: '127.0.0.1'})
+
+        errors = self.core.set_config({key: value, 'max_upload_speed': 42.0})
+
+        assert list(errors) == [key]
+        assert value in errors[key]
+        assert self.core.get_config_value(key) == '127.0.0.1'
+        assert self.core.get_config_value('max_upload_speed') == 42.0
+
+    @pytest.mark.parametrize(
+        'key, value',
+        [
+            ('listen_interface', ''),
+            ('listen_interface', None),
+            ('listen_interface', '127.0.0.1'),
+            ('listen_interface', ' 127.0.0.1 '),
+            ('outgoing_interface', ''),
+            ('outgoing_interface', '127.0.0.1'),
+            ('outgoing_interface', '127.0.0.1, 127.0.0.1'),
+        ],
+    )
+    def test_set_config_valid_interface(self, key, value):
+        assert self.core.set_config({key: value}) == {}
+        assert self.core.get_config_value(key) == value
 
     def test__create_peer_id(self):
         assert self.core._create_peer_id('2.0.0') == '-DE200s-'

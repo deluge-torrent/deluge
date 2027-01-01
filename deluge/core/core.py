@@ -119,6 +119,10 @@ class Core(component.Component):
             'peer_fingerprint': peer_id,
             'user_agent': user_agent,
         }
+        if deluge.common.VersionSplit(LT_VERSION) < deluge.common.VersionSplit(
+            '2.0.0.0'
+        ):
+            settings_pack['ignore_resume_timestamps'] = True
         self.session = lt.session(settings_pack, flags=0)
 
         # Load the settings, if available.
@@ -166,6 +170,9 @@ class Core(component.Component):
         if listen_interface:
             if deluge.common.is_interface(listen_interface):
                 self._old_listen_interface = self.config['listen_interface']
+                listen_interface = deluge.common.resolve_win_interface_name(
+                    listen_interface
+                )
                 self.config['listen_interface'] = listen_interface
             else:
                 log.error(
@@ -177,6 +184,9 @@ class Core(component.Component):
         if outgoing_interface:
             if deluge.common.is_interface(outgoing_interface):
                 self._old_outgoing_interface = self.config['outgoing_interface']
+                outgoing_interface = deluge.common.resolve_win_interface_name(
+                    outgoing_interface
+                )
                 self.config['outgoing_interface'] = outgoing_interface
             else:
                 log.error(
@@ -781,19 +791,21 @@ class Core(component.Component):
         all_keys=False,
     ):
         try:
-            status = self.torrentmanager[torrent_id].get_status(
-                torrent_keys, diff, update=update, all_keys=all_keys
-            )
+            torrent = self.torrentmanager[torrent_id]
         except KeyError:
-            import traceback
-
-            traceback.print_exc()
-            # Torrent was probably removed meanwhile
+            # Torrent was removed before status could be fetched
             return {}
 
+        status = torrent.get_status(
+            torrent_keys, diff, update=update, all_keys=all_keys
+        )
+
         # Ask the plugin manager to fill in the plugin keys
-        if len(plugin_keys) > 0 or all_keys:
-            status.update(self.pluginmanager.get_status(torrent_id, plugin_keys))
+        if plugin_keys or all_keys:
+            plugin_status = self.pluginmanager.get_status(torrent_id, plugin_keys)
+            if plugin_status:
+                status.update(plugin_status)
+
         return status
 
     @export
@@ -860,13 +872,74 @@ class Core(component.Component):
         return {key: self.config.get(key) for key in keys}
 
     @export
-    def set_config(self, config: dict[str, Any]):
-        """Set the config with values from dictionary"""
+    def set_config(self, config: dict[str, Any]) -> dict[str, str]:
+        """Set the config with values from dictionary.
+
+        Args:
+            config: The config keys and values to set.
+
+        Returns:
+            An empty dict if all the values are valid, otherwise an error message for
+            each key with an invalid value. The invalid values are not set.
+        """
+        resolved_config = config.copy()
+        stored_config = config.copy()
+        for key, value in config.items():
+            if not isinstance(value, str):
+                continue
+
+            if key == 'outgoing_interface':
+                resolved_names = [
+                    deluge.common.resolve_win_interface_name(name.strip())
+                    for name in value.split(',')
+                ]
+                resolved_config[key] = ','.join(resolved_names)
+                original_names = [name.strip() for name in value.split(',')]
+                if any(
+                    resolved != original
+                    for resolved, original in zip(resolved_names, original_names)
+                ):
+                    stored_config[key] = resolved_config[key]
+            elif key == 'listen_interface':
+                resolved = deluge.common.resolve_win_interface_name(value.strip())
+                resolved_config[key] = resolved
+                if resolved != value.strip():
+                    stored_config[key] = resolved
+
+        errors = deluge.common.find_invalid_interfaces(resolved_config)
+        for key in tuple(errors):
+            original = config.get(key)
+            resolved = resolved_config.get(key)
+            if not isinstance(original, str) or not isinstance(resolved, str):
+                continue
+
+            original_names = (
+                original.split(',') if key == 'outgoing_interface' else [original]
+            )
+            resolved_names = (
+                resolved.split(',') if key == 'outgoing_interface' else [resolved]
+            )
+            if len(original_names) == len(resolved_names) and all(
+                deluge.common.is_interface(resolved_name.strip())
+                or (
+                    resolved_name.strip() != original_name.strip()
+                    and deluge.common.is_interface_format(resolved_name.strip())
+                )
+                for original_name, resolved_name in zip(original_names, resolved_names)
+            ):
+                del errors[key]
+        for error in errors.values():
+            log.warning('Config value not set: %s', error)
+
         # Load all the values into the configuration
-        for key in config:
+        for key, value in stored_config.items():
             if self.read_only_config_keys and key in self.read_only_config_keys:
                 continue
-            self.config[key] = config[key]
+            if key in errors:
+                continue
+            self.config[key] = value
+
+        return errors
 
     @export
     def get_listen_port(self) -> int:

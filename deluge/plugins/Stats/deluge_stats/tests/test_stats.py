@@ -98,6 +98,14 @@ class TestStatsPlugin:
 
         stats_gtkui = gtkui.GtkUI('test_stats')
         stats_gtkui.enable()
+        show_legend = stats_gtkui.builder.get_object('show_legend_checkbutton')
+        assert show_legend.get_active()
+        assert stats_gtkui.graphs_tab.graph.show_legend
+
+        show_legend.set_active(False)
+        stats_gtkui.on_apply_prefs()
+        assert not stats_gtkui.graphs_tab.graph.show_legend
+
         yield stats_gtkui.graphs_tab.update()
 
         g = stats_gtkui.graphs_tab.graph

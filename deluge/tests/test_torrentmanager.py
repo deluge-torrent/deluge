@@ -269,3 +269,13 @@ class TestTorrentmanager(BaseTestCase):
         # and Client 2's prev_status remains untouched.
         assert status2[torrent_id] == {}
         assert 2 not in torrent.prev_status
+
+    def test_add_magnet_with_corrupt_resume_data(self):
+        """A magnet with corrupt resume_data must still parse the magnet URI."""
+        magnet = (
+            'magnet:?xt=urn:btih:ab570cdd5a17ea1b61e970bb72047de141baf173'
+            '&dn=test_magnet'
+        )
+        torrent_id = self.tm.add(magnet=magnet, resume_data=b'not valid resume data')
+        assert torrent_id == 'ab570cdd5a17ea1b61e970bb72047de141baf173'
+        assert torrent_id in self.tm.torrents

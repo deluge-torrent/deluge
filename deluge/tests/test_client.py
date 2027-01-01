@@ -192,6 +192,18 @@ class TestClient:
         assert client.daemon_version_check_min('0.1.0')
 
     @pytest_twisted.inlineCallbacks
+    def test_set_config_invalid_interface(self):
+        errors = yield client.core.set_config(
+            {'listen_interface': 'nope0', 'outgoing_interface': '127.0.0.1'}
+        )
+        assert list(errors) == ['listen_interface']
+
+        config = yield client.core.get_config_values(
+            ['listen_interface', 'outgoing_interface']
+        )
+        assert config == {'listen_interface': '', 'outgoing_interface': '127.0.0.1'}
+
+    @pytest_twisted.inlineCallbacks
     def test_connect_again_closes_previous_connection(self):
         # The client fixture has already connected, so this is the second connect.
         previous = client._daemon_proxy

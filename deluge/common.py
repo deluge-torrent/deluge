@@ -967,6 +967,60 @@ def is_interface(interface):
     return is_ip(interface) or is_interface_name(interface)
 
 
+def is_interface_format(interface):
+    """Check if interface could be a valid IP or network adapter name.
+
+    Unlike :func:`is_interface` the adapter is not looked up, so use this when the
+    interface belongs to another machine, such as a remote daemon.
+
+    Args:
+        interface (str): The IP or interface name to test.
+
+    Returns:
+        bool: Whether interface is well-formed or not.
+
+    Examples:
+        >>> is_interface_format('eth0')
+        True
+        >>> is_interface_format('192.168.1.300')
+        False
+
+    """
+    if is_ip(interface):
+        return True
+    # Only digits and dots, so this is a mistyped IP and not a name.
+    if re.fullmatch(r'\d+(\.\d*)+', interface):
+        return False
+    return bool(re.fullmatch(r'[^\s,:/\[\]]+(?: +[^\s,:/\[\]]+)*', interface))
+
+
+def find_invalid_interfaces(config, is_valid=is_interface):
+    """Find the invalid network interfaces in a core config.
+
+    An empty interface is valid and means use the default.
+
+    Args:
+        config (dict): The core config values. Can be partial, other keys are ignored.
+        is_valid (callable): The test for a single IP or interface name. Clients should
+            use :func:`is_interface_format` as the daemon can be on another machine.
+
+    Returns:
+        dict: An error message for each invalid key.
+
+    """
+    errors = {}
+    for key in ('listen_interface', 'outgoing_interface'):
+        value = str(config.get(key) or '').strip()
+        # libtorrent accepts a comma-separated list but listen_interface can only be a
+        # single interface since the ports are appended to it.
+        names = value.split(',') if key == 'outgoing_interface' else [value]
+        if value and not all(is_valid(name.strip()) for name in names):
+            errors[key] = (
+                f'Invalid {key} (must be IP Address or Interface Name): {value}'
+            )
+    return errors
+
+
 def is_ip(ip):
     """A test to see if 'ip' is a valid IPv4 or IPv6 address.
 
@@ -1037,7 +1091,7 @@ def is_interface_name(name):
     """Returns True if an interface name exists.
 
     Args:
-        name (str): The Interface to test. eg. eth0 linux. GUID on Windows.
+        name (str): The Interface to test. eg. eth0 linux. GUID or "Nice Name" eg.Local Area Connection" on Windows.
 
     Returns:
         bool: Whether name is valid or not.
@@ -1047,6 +1101,8 @@ def is_interface_name(name):
         True
         >>> is_interface_name("{7A30AE62-23ZA-3744-Z844-A5B042524871}")
         True
+        >>> is_interface_name("Local Area Connection")
+        True
 
     """
 
@@ -1054,7 +1110,7 @@ def is_interface_name(name):
         try:
             socket.if_nametoindex(name)
         except OSError:
-            pass
+            return False
         else:
             return True
 
@@ -1064,13 +1120,49 @@ def is_interface_name(name):
         except OSError:
             return True
         else:
-            return any([name == a.name for a in adapters])
+            return (
+                any([name == a.name for a in adapters])
+                or any([name == a.nice_name for a in adapters])
+                or any(name == ip.nice_name for a in adapters for ip in a.ips)
+            )
 
-    if windows_check():
-        regex = '^{[0-9A-Z]{8}-([0-9A-Z]{4}-){3}[0-9A-Z]{12}}$'
-        return bool(re.search(regex, str(name)))
+    regex = '^{[0-9A-Z]{8}-([0-9A-Z]{4}-){3}[0-9A-Z]{12}}$'
+    return bool(re.search(regex, str(name)))
 
-    return True
+
+def resolve_win_interface_name(interface):
+    """Returns name or guid for an interface from ifaddr.
+
+    Args:
+        name (str): The Interface to convert. eg. "Local Area Connection"
+
+    Returns:
+        str: A GUID eg. {EB51199A-G725-5138-3H29-3529J3D419F7}.
+
+    Examples:
+        >>> resolve_win_interface_name("Local Area Connection")
+        "{EB51199A-G725-5138-3H29-3529J3D419F7}"
+
+    """
+    if ifaddr:
+        if windows_check():
+            if is_interface(interface):
+                regex = '^{[0-9A-Z]{8}-([0-9A-Z]{4}-){3}[0-9A-Z]{12}}$'
+                # if is_interface is true and doesnt match what a GUID would look like
+                # It is a nice name find what GUID belongs to the nice name for use in LT
+                if not is_ip(interface) and not bool(re.search(regex, str(interface))):
+                    try:
+                        adapters = ifaddr.get_adapters()
+                    except OSError:
+                        return interface
+                    else:
+                        for a in adapters:
+                            if a.nice_name == interface:
+                                return a.name
+                            for ip in a.ips:
+                                if ip.nice_name == interface:
+                                    return a.name
+    return interface
 
 
 def decode_bytes(byte_str, encoding='utf8'):

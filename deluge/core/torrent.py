@@ -299,6 +299,12 @@ class Torrent:
             self.set_prioritize_first_last_pieces(True)
         self.write_torrentfile()
 
+    def on_file_priorities_updated(self):
+        """Process the file prio alert for this torrent"""
+        # Libtorrent has just reset the piece priorities to those of the files.
+        if self.options['prioritize_first_last_pieces']:
+            self.set_prioritize_first_last_pieces(True)
+
     # --- Options methods ---
     def set_options(self, options):
         """Set the torrent options.
@@ -407,14 +413,14 @@ class Torrent:
             return
 
         # A list of priorities for each piece in the torrent
-        priorities = self.handle.get_piece_priorities()
+        priorities = self._get_file_piece_priorities()
 
         def get_file_piece(idx, byte_offset):
             return self.torrent_info.map_file(idx, byte_offset, 0).piece
 
-        layout = self.torrent_info.layout()
-        for idx in range(layout.num_files()):
-            file_size = layout.file_size(idx)
+        files = self._get_file_storage()
+        for idx in range(files.num_files()):
+            file_size = files.file_size(idx)
             two_percent_bytes = int(0.02 * file_size)
             # Get the pieces for the byte offsets
             first_start = get_file_piece(idx, 0)
@@ -433,6 +439,31 @@ class Torrent:
 
         # Setting the priorites for all the pieces of this torrent
         self.handle.prioritize_pieces(priorities)
+
+    def _get_file_piece_priorities(self):
+        """Return the priority of each piece, based on the file priorities.
+
+        The piece priorities from libtorrent can be out of date as it updates them
+        asynchronously after the file priorities are set.
+        """
+        files = self._get_file_storage()
+        file_priorities = self.options['file_priorities']
+        if len(file_priorities) != files.num_files():
+            file_priorities = self.handle.get_file_priorities()
+
+        priorities = [0] * self.torrent_info.num_pieces()
+        for idx, priority in enumerate(file_priorities):
+            file_size = files.file_size(idx)
+            is_pad_file = files.file_flags(idx) & lt.file_flags_t.flag_pad_file
+            if not file_size or is_pad_file:
+                continue
+
+            first_piece = self.torrent_info.map_file(idx, 0, 0).piece
+            last_piece = self.torrent_info.map_file(idx, file_size - 1, 0).piece
+            for piece in range(first_piece, last_piece + 1):
+                # A piece shared by several files has the highest priority of them
+                priorities[piece] = max(priorities[piece], priority)
+        return priorities
 
     def set_sequential_download(self, sequential):
         """Sets whether to download the pieces of the torrent in order.
@@ -785,6 +816,12 @@ class Torrent:
         else:
             return -1.0
 
+    def _get_file_storage(self, orig=False):
+        """Return libtorrent file_storage (layout() on 2.1+, files()/orig_files() on 2.0)."""
+        if hasattr(self.torrent_info, 'layout'):
+            return self.torrent_info.layout()
+        return self.torrent_info.orig_files() if orig else self.torrent_info.files()
+
     def _get_renamed_files(self):
         """Return libtorrent renamed_files mapping if handle is valid, else None."""
         if not self.handle.is_valid():
@@ -804,8 +841,10 @@ class Torrent:
         if not self.has_metadata:
             return []
 
-        files = self.torrent_info.layout()
-        return convert_lt_files(files, self._get_renamed_files())
+        files = self._get_file_storage()
+        if hasattr(self.torrent_info, 'layout'):
+            return convert_lt_files(files, self._get_renamed_files())
+        return convert_lt_files(files)
 
     def get_orig_files(self):
         """Get the original filenames of files in this torrent.
@@ -817,8 +856,7 @@ class Torrent:
         if not self.has_metadata:
             return []
 
-        files = self.torrent_info.layout()
-        return convert_lt_files(files)
+        return convert_lt_files(self._get_file_storage(orig=True))
 
     def get_peers(self):
         """Get the peers for this torrent.
@@ -860,6 +898,12 @@ class Torrent:
                 )
             except AttributeError:
                 country = ''
+            except Exception as ex:
+                # Only ignore the IPv6 database error on IPv4-only GeoIP DBs
+                if 'supports IPv4 addresses, not IPv6' in str(ex):
+                    country = ''
+                else:
+                    raise
             else:
                 try:
                     country = ''.join(
@@ -910,11 +954,18 @@ class Torrent:
         if not self.has_metadata:
             return []
 
-        layout = self.torrent_info.layout()
-        file_sizes = (layout.file_size(i) for i in range(layout.num_files()))
-        files_progresses = zip(self.handle.file_progress(), file_sizes)
+        files = self._get_file_storage()
+        file_sizes = [files.file_size(i) for i in range(files.num_files())]
+        try:
+            file_progress = self.handle.file_progress()
+        except Exception:
+            # Handle libtorrent >=2.0.0,<=2.0.4 file_progress error
+            file_progress = (0 for _ in file_sizes)
 
-        return [progress / size if size else 0.0 for progress, size in files_progresses]
+        return [
+            progress / size if size else 0.0
+            for progress, size in zip(file_progress, file_sizes)
+        ]
 
     def get_tracker_host(self):
         """Get the hostname of the currently connected tracker.
@@ -974,12 +1025,16 @@ class Torrent:
 
         if self.has_metadata:
             # Use the top-level folder as torrent name.
-            layout = self.torrent_info.layout()
-            renamed_files = self._get_renamed_files()
+            files = self._get_file_storage()
+            renamed_files = (
+                self._get_renamed_files()
+                if hasattr(self.torrent_info, 'layout')
+                else None
+            )
             raw_path = (
-                renamed_files.file_path(layout, 0)
+                renamed_files.file_path(files, 0)
                 if renamed_files is not None
-                else layout.file_path(0)
+                else files.file_path(0)
             )
             filename = decode_bytes(raw_path)
             name = filename.replace('\\', '/', 1).split('/', 1)[0]
@@ -1431,9 +1486,13 @@ class Torrent:
         filepath = os.path.join(get_config_dir(), 'state', self.torrent_id + '.torrent')
 
         if filedump is None:
-            atp = lt.add_torrent_params()
-            atp.ti = self.torrent_info
-            filedump = lt.bencode(lt.write_torrent_file(atp))
+            if hasattr(lt, 'write_torrent_file'):
+                atp = lt.add_torrent_params()
+                atp.ti = self.torrent_info
+                filedump = lt.bencode(lt.write_torrent_file(atp))
+            else:
+                lt_ct = lt.create_torrent(self.torrent_info)
+                filedump = lt.bencode(lt_ct.generate())
 
         write_file(filepath, filedump)
 
