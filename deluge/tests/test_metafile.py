@@ -6,11 +6,13 @@
 
 import os
 import tempfile
+import time
 
 import pytest
 
 from deluge import metafile
 from deluge._libtorrent import LT_VERSION
+from deluge.bencode import bdecode
 from deluge.common import VersionSplit
 
 from . import common
@@ -26,6 +28,17 @@ def check_torrent(filename):
     from deluge.ui.common import TorrentInfo
 
     TorrentInfo(filename)
+
+
+@pytest.fixture
+def non_utc_tz(monkeypatch):
+    if not hasattr(time, 'tzset'):
+        pytest.skip('requires time.tzset')
+    with monkeypatch.context() as patch:
+        patch.setenv('TZ', 'IST-5:30')
+        time.tzset()
+        yield
+    time.tzset()
 
 
 class TestMetafile:
@@ -62,6 +75,19 @@ class TestMetafile:
 
             check_torrent(tmp_torrent)
 
+    @pytest.mark.usefixtures('non_utc_tz')
+    def test_creation_date(self, tmp_path):
+        data_file = tmp_path / 'testdata'
+        data_file.write_bytes(b'a' * 1024)
+        torrent_file = tmp_path / 'testdata.torrent'
+
+        before = int(time.time())
+        metafile.make_meta_file(str(data_file), '', 32768, target=str(torrent_file))
+        after = int(time.time())
+
+        torrent = bdecode(torrent_file.read_bytes())
+        assert before <= torrent[b'creation date'] <= after
+
     @pytest.mark.parametrize(
         'path',
         [
@@ -81,6 +107,11 @@ class TestMetafile:
     @pytest.mark.parametrize('piece_length', [2**14, 2**15, 2**16])
     @pytest.mark.parametrize('private', [True, False])
     def test_create_info(self, path, torrent_format, piece_length, private):
+        if torrent_format.includes_v2() and VersionSplit(LT_VERSION) < VersionSplit(
+            '2.0.0.0'
+        ):
+            pytest.skip('libtorrent < 2.0 does not support v2/hybrid torrents')
+
         our_info, our_piece_layers = metafile.makeinfo(
             path,
             piece_length,

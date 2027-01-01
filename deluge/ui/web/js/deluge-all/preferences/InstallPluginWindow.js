@@ -42,8 +42,8 @@ Deluge.preferences.InstallPluginWindow = Ext.extend(Ext.Window, {
                 {
                     xtype: 'fileuploadfield',
                     width: 240,
-                    emptyText: _('Select an egg'),
-                    fieldLabel: _('Plugin Egg'),
+                    emptyText: _('Select a plugin (.whl or .egg)'),
+                    fieldLabel: _('Plugin'),
                     name: 'file',
                     buttonCfg: {
                         text: _('Browse...'),

@@ -11,16 +11,15 @@
 import glob
 import os
 import platform
+import subprocess
 import sys
-from distutils.command.build import build as _build
-from distutils.command.clean import clean as _clean
-from distutils.command.install_data import install_data as _install_data
 from shutil import rmtree, which
 
 from setuptools import Command, find_packages, setup
+from setuptools.command.build import build as _build
 
-import msgfmt
-from version import get_version
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import msgfmt  # noqa: E402
 
 try:
     from sphinx.setup_command import BuildDoc
@@ -46,7 +45,6 @@ _package_data = {}
 _exclude_package_data = {}
 _entry_points = {'console_scripts': [], 'gui_scripts': [], 'deluge.ui': []}
 _data_files = []
-_version = get_version(prefix='deluge-', suffix='.dev0')
 
 
 class CleanDocs(Command):
@@ -101,11 +99,7 @@ class BuildWebUI(Command):
             except NameError:
                 js_file = source_dir + '.js'
                 if os.path.isfile(js_file):
-                    print(
-                        'Unable to minify but found existing minified: {}'.format(
-                            js_file
-                        )
-                    )
+                    print(f'Unable to minify but found existing minified: {js_file}')
                 else:
                     # Unable to minify and no existing minified file found so exiting.
                     print('Import error: %s' % import_error)
@@ -123,7 +117,7 @@ class BuildWebUI(Command):
 
 
 class CleanWebUI(Command):
-    description = 'Clean the documentation build and rst files'
+    description = 'Clean the WebUI build files'
     user_options = []
 
     def initialize_options(self):
@@ -180,27 +174,25 @@ class BuildTranslations(Command):
 
         intltool_merge = 'intltool-merge'
         if not windows_check() and which(intltool_merge):
-            intltool_merge_opts = '--utf8 --quiet'
             for data_file in (desktop_data, metainfo_data):
                 # creates the translated file from .in file.
                 in_file = data_file + '.in'
+                cmd = [intltool_merge, '--utf8', '--quiet']
                 if 'xml' in data_file:
-                    intltool_merge_opts += ' --xml-style'
+                    cmd.append('--xml-style')
                 elif 'desktop' in data_file:
-                    intltool_merge_opts += ' --desktop-style'
+                    cmd.append('--desktop-style')
+                cmd.extend([po_dir, in_file, data_file])
 
                 print('Creating file: %s' % data_file)
-                os.system(
-                    'C_ALL=C '
-                    + '%s '
-                    * 5
-                    % (intltool_merge, intltool_merge_opts, po_dir, in_file, data_file)
-                )
+                env = os.environ.copy()
+                env['LC_ALL'] = 'C'
+                subprocess.run(cmd, env=env, check=True)
 
         print('Compiling po files from %s...' % po_dir)
+        upto_date = False
         for path, names, filenames in os.walk(po_dir):
             for f in filenames:
-                upto_date = False
                 if f.endswith('.po'):
                     lang = f[: len(f) - 3]
                     src = os.path.join(path, f)
@@ -248,7 +240,7 @@ class CleanTranslations(Command):
 
 
 class BuildPlugins(Command):
-    description = 'Build plugins into .eggs'
+    description = 'Build plugins into .whl packages'
 
     user_options = [
         ('install-dir=', None, 'develop install folder'),
@@ -264,31 +256,35 @@ class BuildPlugins(Command):
         pass
 
     def run(self):
-        # Build the plugin eggs
+        # Build the plugin wheels
         plugin_path = 'deluge/plugins/*'
 
-        for path in glob.glob(plugin_path):
-            if os.path.exists(os.path.join(path, 'setup.py')):
-                if self.develop and self.install_dir:
-                    os.system(
-                        'cd '
-                        + path
-                        + '&& '
-                        + sys.executable
-                        + ' setup.py develop --install-dir=%s' % self.install_dir
-                    )
-                elif self.develop:
-                    os.system(
-                        'cd ' + path + '&& ' + sys.executable + ' setup.py develop'
+        for path in sorted(glob.glob(plugin_path)):
+            if os.path.exists(os.path.join(path, 'pyproject.toml')):
+                if self.develop:
+                    code = (
+                        'import setuptools.build_meta; '
+                        "setuptools.build_meta.prepare_metadata_for_build_wheel('.')"
                     )
                 else:
-                    os.system(
-                        'cd '
-                        + path
-                        + '&& '
-                        + sys.executable
-                        + ' setup.py bdist_egg -d ..'
+                    code = (
+                        'import setuptools.build_meta; '
+                        "setuptools.build_meta.build_wheel('..')"
                     )
+                subprocess.run([sys.executable, '-c', code], cwd=path, check=True)
+            elif os.path.exists(os.path.join(path, 'setup.py')):
+                if self.develop and self.install_dir:
+                    cmd = [
+                        sys.executable,
+                        'setup.py',
+                        'develop',
+                        f'--install-dir={self.install_dir}',
+                    ]
+                elif self.develop:
+                    cmd = [sys.executable, 'setup.py', 'develop']
+                else:
+                    cmd = [sys.executable, 'setup.py', 'bdist_egg', '-d', '..']
+                subprocess.run(cmd, cwd=path, check=True)
 
 
 class CleanPlugins(Command):
@@ -311,35 +307,30 @@ class CleanPlugins(Command):
 
         for path in glob.glob(plugin_path):
             if os.path.exists(os.path.join(path, 'setup.py')):
-                c = 'cd ' + path + ' && ' + sys.executable + ' setup.py clean'
+                cmd = [sys.executable, 'setup.py', 'clean']
                 if self.all:
-                    c += ' -a'
-                print("Calling '%s'" % c)
-                os.system(c)
+                    cmd.append('-a')
+                print(f'Calling {cmd!r} in {path}')
+                subprocess.run(cmd, cwd=path, check=True)
+            elif os.path.exists(os.path.join(path, 'pyproject.toml')):
+                build_dir = os.path.join(path, 'build')
+                if os.path.isdir(build_dir):
+                    print(f'Deleting {build_dir}')
+                    rmtree(build_dir)
 
-            # Delete the .eggs
-            if path[-4:] == '.egg':
-                print('Deleting egg file "%s"' % path)
+            # Delete built wheels, legacy eggs, and egg-links
+            if path.endswith(('.whl', '.egg', '.egg-link')):
+                print(f'Deleting plugin artifact "{path}"')
                 os.remove(path)
 
-            # Delete the .egg-link
-            if path[-9:] == '.egg-link':
-                print('Deleting egg link "%s"' % path)
-                os.remove(path)
-
-        egg_info_dir_path = 'deluge/plugins/*/*.egg-info'
-
-        for path in glob.glob(egg_info_dir_path):
-            # Delete the .egg-info's directories
-            if path[-9:] == '.egg-info':
-                print('Deleting %s' % path)
-                for fpath in os.listdir(path):
-                    os.remove(os.path.join(path, fpath))
-                os.removedirs(path)
+        for pattern in ('deluge/plugins/*/*.dist-info', 'deluge/plugins/*/*.egg-info'):
+            for path in glob.glob(pattern):
+                print(f'Deleting {path}')
+                rmtree(path)
 
 
 class EggInfoPlugins(Command):
-    description = 'Create .egg-info directories for plugins'
+    description = 'Create .dist-info (or .egg-info) directories for plugins'
 
     user_options = []
 
@@ -350,12 +341,19 @@ class EggInfoPlugins(Command):
         pass
 
     def run(self):
-        # Build the plugin eggs
         plugin_path = 'deluge/plugins/*'
 
-        for path in glob.glob(plugin_path):
-            if os.path.exists(os.path.join(path, 'setup.py')):
-                os.system('cd ' + path + '&& ' + sys.executable + ' setup.py egg_info')
+        for path in sorted(glob.glob(plugin_path)):
+            if os.path.exists(os.path.join(path, 'pyproject.toml')):
+                code = (
+                    'import setuptools.build_meta; '
+                    "setuptools.build_meta.prepare_metadata_for_build_wheel('.')"
+                )
+                subprocess.run([sys.executable, '-c', code], cwd=path, check=True)
+            elif os.path.exists(os.path.join(path, 'setup.py')):
+                subprocess.run(
+                    [sys.executable, 'setup.py', 'egg_info'], cwd=path, check=True
+                )
 
 
 class Build(_build):
@@ -376,42 +374,40 @@ class Build(_build):
             print('Warning: libtorrent (libtorrent-rasterbar) not found: %s' % ex)
 
 
-class InstallData(_install_data):
-    """Custom class to fix `setup install` copying data files to incorrect location. (Bug #1389)"""
-
-    def finalize_options(self):
-        self.install_dir = None
-        self.set_undefined_options(
-            'install',
-            ('install_data', 'install_dir'),
-            ('root', 'root'),
-            ('force', 'force'),
-        )
-
-    def run(self):
-        _install_data.run(self)
-
-
-class Clean(_clean):
-    sub_commands = _clean.sub_commands + [
+class Clean(Command):
+    description = 'Clean up temporary files from build command'
+    user_options = [
+        ('build-base=', 'b', "base build directory (default: 'build')"),
+        ('all', 'a', 'remove all build output, not just temporary by-products'),
+    ]
+    boolean_options = ['all']
+    sub_commands = [
         ('clean_plugins', None),
         ('clean_trans', None),
         ('clean_webui', None),
     ]
+
+    def initialize_options(self):
+        self.build_base = None
+        self.all = None
+
+    def finalize_options(self):
+        self.set_undefined_options('build', ('build_base', 'build_base'))
 
     def run(self):
         # Remove deluge egg-info.
         root_egg_info_dir_path = 'deluge*.egg-info'
         for path in glob.glob(root_egg_info_dir_path):
             print('Deleting %s' % path)
-            for fpath in os.listdir(path):
-                os.remove(os.path.join(path, fpath))
-            os.removedirs(path)
+            rmtree(path)
 
         # Run all sub-commands (at least those that need to be run)
         for cmd_name in self.get_sub_commands():
             self.run_command(cmd_name)
-        _clean.run(self)
+
+        if self.all and self.build_base and os.path.exists(self.build_base):
+            print(f'Deleting {self.build_base}')
+            rmtree(self.build_base)
 
 
 cmdclass = {
@@ -421,7 +417,6 @@ cmdclass = {
     'build_plugins': BuildPlugins,
     'build_docs': BuildDoc,
     'spellcheck_docs': BuildDoc,
-    'install_data': InstallData,
     'clean_plugins': CleanPlugins,
     'clean_trans': CleanTranslations,
     'clean_docs': CleanDocs,
@@ -497,7 +492,7 @@ _package_data['deluge'] = [
     'ui/data/pixmaps/*.ico',
     'ui/data/pixmaps/*.gif',
     'ui/data/pixmaps/flags/*.png',
-    'plugins/*.egg',
+    'plugins/*.whl',
     'i18n/*/LC_MESSAGES/*.mo',
 ]
 _package_data['deluge.ui.web'] = [
@@ -517,69 +512,9 @@ _package_data['deluge.ui.web'] = [
 ]
 _package_data['deluge.ui.gtk3'] = ['glade/*.ui']
 
-setup_requires = ['setuptools', 'wheel']
-install_requires = [
-    'twisted[tls]>=17.1',
-    # Add pyasn1 for setuptools workaround:
-    #   https://github.com/pypa/setuptools/issues/1510
-    'pyasn1',
-    'rencode',
-    'pyopenssl',
-    'pyxdg',
-    'mako',
-    'setuptools',
-    "pywin32; sys_platform == 'win32'",
-    "certifi; sys_platform == 'win32'",
-    'zope.interface',
-]
-extras_require = {
-    'all': [
-        'setproctitle',
-        'pillow',
-        'chardet',
-        'ifaddr',
-    ]
-}
-
-# Main setup
+# Main setup (static metadata is declared in pyproject.toml)
 setup(
-    name='deluge',
-    version=_version,
-    fullname='Deluge BitTorrent Client',
-    description='BitTorrent Client',
-    author='Deluge Team',
-    maintainer='Calum Lind',
-    maintainer_email='calumlind+deluge@gmail.com',
-    keywords='torrent bittorrent p2p fileshare filesharing',
-    long_description=open('README.md').read(),
-    long_description_content_type='text/markdown',
-    url='https://deluge-torrent.org',
-    project_urls={
-        'GitHub (mirror)': 'https://github.com/deluge-torrent/deluge',
-        'Sourcecode': 'http://git.deluge-torrent.org/deluge',
-        'Issues': 'https://dev.deluge-torrent.org/report/1',
-        'Discussion': 'https://forum.deluge-torrent.org',
-        'Documentation': 'https://deluge.readthedocs.io',
-    },
-    classifiers=[
-        'Development Status :: 4 - Beta',
-        'Environment :: Console',
-        'Environment :: Web Environment',
-        'Environment :: X11 Applications :: GTK',
-        'Framework :: Twisted',
-        'Intended Audience :: End Users/Desktop',
-        'Programming Language :: Python',
-        'Operating System :: MacOS :: MacOS X',
-        'Operating System :: Microsoft :: Windows',
-        'Operating System :: POSIX',
-        'Topic :: Internet',
-    ],
-    python_requires='>=3.10',
-    license='GPLv3+',
     cmdclass=cmdclass,
-    setup_requires=setup_requires,
-    install_requires=install_requires,
-    extras_require=extras_require,
     data_files=_data_files,
     package_data=_package_data,
     exclude_package_data=_exclude_package_data,

@@ -16,7 +16,6 @@ from deluge.i18n import setup_translation
 
 # Allow running other tests without GTKUI dependencies available
 try:
-    # pylint: disable=ungrouped-imports
     from gi.repository.GObject import TYPE_UINT64
 
     from deluge.ui.gtk3.gtkui import DEFAULT_PREFS
@@ -34,6 +33,7 @@ setup_translation()
 
 
 @pytest.mark.gtkui
+@pytest.mark.skipif(not libs_available, reason='GTKUI dependencies not available')
 class TestTorrentview(BaseTestCase):
     default_column_index = [
         'filter',
@@ -102,9 +102,6 @@ class TestTorrentview(BaseTestCase):
     ]  # shared
 
     def set_up(self):
-        if libs_available is False:
-            pytest.skip('GTKUI dependencies not available')
-
         # MainWindow loads this config file, so lets make sure it contains the defaults
         ConfigManager('gtk3ui.conf', defaults=DEFAULT_PREFS)
         self.mainwindow = MainWindow()

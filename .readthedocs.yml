@@ -12,6 +12,9 @@ build:
   jobs:
     post_checkout:
       - git fetch --unshallow || true
+    install:
+      - pip install uv
+      - UV_PROJECT_ENVIRONMENT=$READTHEDOCS_VIRTUALENV_PATH uv sync --frozen --no-default-groups --group docs --extra all
 
 # Build documentation in the docs/ directory with Sphinx
 sphinx:
@@ -19,11 +22,3 @@ sphinx:
 
 # Optionally build your docs in additional formats such as PDF and ePub
 formats: all
-
-# Optionally set the version of Python and requirements required to build your docs
-python:
-  install:
-    - requirements: requirements.txt
-    - requirements: docs/requirements.txt
-    - method: pip
-      path: .

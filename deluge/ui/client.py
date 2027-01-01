@@ -9,7 +9,6 @@
 
 import logging
 import subprocess
-import sys
 
 from twisted.internet import defer, reactor, ssl
 from twisted.internet.protocol import ClientFactory
@@ -581,6 +580,10 @@ class Client:
         :returns: a Deferred object that will be called once the connection
             has been established or fails
         """
+        if isinstance(self._daemon_proxy, DaemonSSLProxy) and self.connected():
+            # Replaced, not lost: an open old proxy keeps receiving daemon events.
+            self._daemon_proxy.set_disconnect_callback(None)
+            self._daemon_proxy.disconnect()
 
         self._daemon_proxy = DaemonSSLProxy(dict(self.__event_handlers))
         self._daemon_proxy.set_disconnect_callback(self.__on_disconnect)
@@ -667,10 +670,8 @@ class Client:
             bool: True is successfully started the daemon, False otherwise.
 
         """
-        # subprocess.popen does not work with unicode args (with non-ascii characters) on windows
-        config = config.encode(sys.getfilesystemencoding())
         try:
-            subprocess.Popen(['deluged', '--port=%s' % port, b'--config=%s' % config])
+            subprocess.Popen(['deluged', f'--port={port}', f'--config={config}'])
         except OSError as ex:
             from errno import ENOENT
 
@@ -717,7 +718,7 @@ class Client:
     @deprecated
     def is_classicmode(self):
         """Deprecated: Use is_standalone"""
-        self.is_standalone()
+        return self.is_standalone()
 
     def connected(self):
         """

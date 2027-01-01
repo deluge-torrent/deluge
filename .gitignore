@@ -6,6 +6,7 @@ docs/source/modules/deluge*.rst
 *.egg-info/
 *.dist-info/
 *.egg
+*.whl
 *.log
 __pycache__/
 *.py[cod]
@@ -18,7 +19,6 @@ deluge/ui/web/js/extjs/ext-extensions*.js
 *.metainfo.xml
 .build_data*
 osx/app
-RELEASE-VERSION
 .venv*
 # used by setuptools to cache downloaded eggs
 /.eggs
