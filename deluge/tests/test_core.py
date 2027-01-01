@@ -230,6 +230,16 @@ class TestCore(BaseTestCase):
         assert torrent_status['trackers'][0]['url'] == tracker
         assert torrent_status['name'] == name
 
+    async def test_get_torrent_status_slow_keys_return_deferred(self):
+        torrent_id = self.add_torrent('test_torrent.file.torrent')
+
+        result = self.core.get_torrent_status(torrent_id, ['peers', 'name'])
+
+        assert isinstance(result, defer.Deferred)
+        status = await result
+        assert status['peers'] == []
+        assert set(status) == {'peers', 'name'}
+
     def test_resume_torrent(self):
         tid1 = self.add_torrent('test.torrent', paused=True)
         tid2 = self.add_torrent('test_torrent.file.torrent', paused=True)
@@ -390,6 +400,42 @@ class TestCore(BaseTestCase):
         assert val[0] == ('invalidid1', 'torrent_id invalidid1 not in session.')
         assert val[1] == ('invalidid2', 'torrent_id invalidid2 not in session.')
 
+    @pytest_twisted.inlineCallbacks
+    def test_get_torrents_status_diff_excludes_unchanged_plugin_keys(self):
+        torrent_id = self.add_torrent('test.torrent')
+        self.core.pluginmanager.register_status_field('testfield', lambda _: 'static')
+
+        keys = ['name', 'testfield']
+        yield self.core.get_torrents_status({}, keys, diff=True)
+        diff = yield self.core.get_torrents_status({}, keys, diff=True)
+
+        assert diff[torrent_id] == {}
+
+    @pytest_twisted.inlineCallbacks
+    def test_get_torrents_status_diff_includes_changed_plugin_keys(self):
+        torrent_id = self.add_torrent('test.torrent')
+        values = iter(['before', 'after'])
+        self.core.pluginmanager.register_status_field(
+            'testfield', lambda _: next(values)
+        )
+
+        keys = ['name', 'testfield']
+        yield self.core.get_torrents_status({}, keys, diff=True)
+        diff = yield self.core.get_torrents_status({}, keys, diff=True)
+
+        assert diff[torrent_id] == {'testfield': 'after'}
+
+    @pytest_twisted.inlineCallbacks
+    def test_get_torrent_status_diff_excludes_unchanged_plugin_keys(self):
+        torrent_id = self.add_torrent('test.torrent')
+        self.core.pluginmanager.register_status_field('testfield', lambda _: 'static')
+
+        keys = ['name', 'testfield']
+        yield self.core.get_torrent_status(torrent_id, keys, diff=True)
+        diff = yield self.core.get_torrent_status(torrent_id, keys, diff=True)
+
+        assert diff == {}
+
     def test_get_session_status(self):
         status = self.core.get_session_status(
             ['net.recv_tracker_bytes', 'net.sent_tracker_bytes']
@@ -427,6 +473,9 @@ class TestCore(BaseTestCase):
         assert space >= 0
         assert self.core.get_free_space('/someinvalidpath') == -1
 
+    @pytest.mark.xfail(
+        reason='deluge-torrent.org serves a bot protection challenge page to the request.'
+    )
     @pytest.mark.flaky(reruns=3, reruns_delay=2)
     @pytest.mark.slow
     def test_test_listen_port(self):
@@ -468,6 +517,56 @@ class TestCore(BaseTestCase):
         assert self.core.get_config_values(['foo', 'abc']) == {'foo': 10, 'abc': 'def'}
         assert self.core.get_config_value('foobar') == 'barfoo'
 
+    def test_set_config_resolves_interface_names(self, monkeypatch):
+        interface_guids = {
+            'Ethernet': '{EB51199A-A725-5138-3A29-3529A3D419F7}',
+            'Wi-Fi': '{AB51199A-A725-5138-3A29-3529A3D419F7}',
+        }
+        monkeypatch.setattr(
+            deluge.common,
+            'resolve_win_interface_name',
+            lambda value: interface_guids.get(value, value),
+        )
+
+        self.core.set_config(
+            {'listen_interface': 'Ethernet', 'outgoing_interface': 'Wi-Fi'}
+        )
+
+        assert (
+            self.core.get_config_value('listen_interface')
+            == interface_guids['Ethernet']
+        )
+        assert (
+            self.core.get_config_value('outgoing_interface') == interface_guids['Wi-Fi']
+        )
+
+    def test_preferences_manager_resolves_comma_separated_outgoing_interfaces(
+        self, monkeypatch
+    ):
+        interface_guids = {
+            'Ethernet 2': '{EB51199A-A725-5138-3A29-3529A3D419F7}',
+            'Mullvad VPN': '{AB51199A-A725-5138-3A29-3529A3D419F7}',
+        }
+        monkeypatch.setattr(
+            deluge.common,
+            'resolve_win_interface_name',
+            lambda value: interface_guids.get(value, value),
+        )
+        applied_settings = []
+        monkeypatch.setattr(
+            self.core, 'apply_session_settings', applied_settings.append
+        )
+
+        self.core.preferencesmanager._on_set_outgoing_interface(
+            'outgoing_interface', 'Ethernet 2, Mullvad VPN'
+        )
+
+        assert applied_settings == [
+            {
+                'outgoing_interfaces': ','.join(interface_guids.values()),
+            }
+        ]
+
     def test_read_only_config_keys(self):
         key = 'max_upload_speed'
         self.core.read_only_config_keys = [key]
@@ -478,6 +577,42 @@ class TestCore(BaseTestCase):
         assert old_value == new_value
 
         self.core.read_only_config_keys = None
+
+    @pytest.mark.parametrize(
+        'key, value',
+        [
+            ('listen_interface', 'nope0'),
+            ('listen_interface', '127.'),
+            ('listen_interface', '127.0.0.1,127.0.0.1'),
+            ('outgoing_interface', 'nope0'),
+            ('outgoing_interface', '127.0.0.1,nope0'),
+        ],
+    )
+    def test_set_config_invalid_interface(self, key, value):
+        self.core.set_config({key: '127.0.0.1'})
+
+        errors = self.core.set_config({key: value, 'max_upload_speed': 42.0})
+
+        assert list(errors) == [key]
+        assert value in errors[key]
+        assert self.core.get_config_value(key) == '127.0.0.1'
+        assert self.core.get_config_value('max_upload_speed') == 42.0
+
+    @pytest.mark.parametrize(
+        'key, value',
+        [
+            ('listen_interface', ''),
+            ('listen_interface', None),
+            ('listen_interface', '127.0.0.1'),
+            ('listen_interface', ' 127.0.0.1 '),
+            ('outgoing_interface', ''),
+            ('outgoing_interface', '127.0.0.1'),
+            ('outgoing_interface', '127.0.0.1, 127.0.0.1'),
+        ],
+    )
+    def test_set_config_valid_interface(self, key, value):
+        assert self.core.set_config({key: value}) == {}
+        assert self.core.get_config_value(key) == value
 
     def test__create_peer_id(self):
         assert self.core._create_peer_id('2.0.0') == '-DE200s-'

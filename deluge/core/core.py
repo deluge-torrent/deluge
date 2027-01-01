@@ -14,7 +14,7 @@ import shutil
 import tempfile
 from base64 import b64decode, b64encode
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any
 from urllib.request import URLError, urlopen
 
 from twisted.internet import defer, reactor, task, threads
@@ -118,8 +118,11 @@ class Core(component.Component):
         settings_pack = {
             'peer_fingerprint': peer_id,
             'user_agent': user_agent,
-            'ignore_resume_timestamps': True,
         }
+        if deluge.common.VersionSplit(LT_VERSION) < deluge.common.VersionSplit(
+            '2.0.0.0'
+        ):
+            settings_pack['ignore_resume_timestamps'] = True
         self.session = lt.session(settings_pack, flags=0)
 
         # Load the settings, if available.
@@ -167,6 +170,9 @@ class Core(component.Component):
         if listen_interface:
             if deluge.common.is_interface(listen_interface):
                 self._old_listen_interface = self.config['listen_interface']
+                listen_interface = deluge.common.resolve_win_interface_name(
+                    listen_interface
+                )
                 self.config['listen_interface'] = listen_interface
             else:
                 log.error(
@@ -178,6 +184,9 @@ class Core(component.Component):
         if outgoing_interface:
             if deluge.common.is_interface(outgoing_interface):
                 self._old_outgoing_interface = self.config['outgoing_interface']
+                outgoing_interface = deluge.common.resolve_win_interface_name(
+                    outgoing_interface
+                )
                 self.config['outgoing_interface'] = outgoing_interface
             else:
                 log.error(
@@ -402,7 +411,7 @@ class Core(component.Component):
     @export
     def add_torrent_file_async(
         self, filename: str, filedump: str, options: dict, save_state: bool = True
-    ) -> 'defer.Deferred[Optional[str]]':
+    ) -> 'defer.Deferred[str | None]':
         """Adds a torrent file to the session asynchronously.
 
         Args:
@@ -436,7 +445,7 @@ class Core(component.Component):
     @maybe_coroutine
     async def prefetch_magnet_metadata(
         self, magnet: str, timeout: int = 30
-    ) -> Tuple[str, bytes]:
+    ) -> tuple[str, bytes]:
         """Download magnet metadata without adding to Deluge session.
 
         Used by UIs to get magnet files for selection before adding to session.
@@ -455,8 +464,8 @@ class Core(component.Component):
 
     @export
     def add_torrent_file(
-        self, filename: str, filedump: Union[str, bytes], options: dict
-    ) -> Optional[str]:
+        self, filename: str, filedump: str | bytes, options: dict
+    ) -> str | None:
         """Adds a torrent file to the session.
 
         Args:
@@ -482,8 +491,8 @@ class Core(component.Component):
 
     @export
     def add_torrent_files(
-        self, torrent_files: List[Tuple[str, Union[str, bytes], dict]]
-    ) -> 'defer.Deferred[List[AddTorrentError]]':
+        self, torrent_files: list[tuple[str, str | bytes, dict]]
+    ) -> 'defer.Deferred[list[AddTorrentError]]':
         """Adds multiple torrent files to the session asynchronously.
 
         Args:
@@ -506,7 +515,7 @@ class Core(component.Component):
                 except AddTorrentError as ex:
                     log.warning('Error when adding torrent: %s', ex)
                     errors.append(ex)
-            defer.returnValue(errors)
+            return errors
 
         return task.deferLater(reactor, 0, add_torrents)
 
@@ -514,7 +523,7 @@ class Core(component.Component):
     @maybe_coroutine
     async def add_torrent_url(
         self, url: str, options: dict, headers: dict = None
-    ) -> 'defer.Deferred[Optional[str]]':
+    ) -> 'defer.Deferred[str | None]':
         """Adds a torrent from a URL. Deluge will attempt to fetch the torrent
         from the URL prior to adding it to the session.
 
@@ -581,8 +590,8 @@ class Core(component.Component):
 
     @export
     def remove_torrents(
-        self, torrent_ids: List[str], remove_data: bool
-    ) -> 'defer.Deferred[List[Tuple[str, str]]]':
+        self, torrent_ids: list[str], remove_data: bool
+    ) -> 'defer.Deferred[list[tuple[str, str]]]':
         """Remove multiple torrents from the session.
 
         Args:
@@ -617,7 +626,7 @@ class Core(component.Component):
         return task.deferLater(reactor, 0, do_remove_torrents)
 
     @export
-    def get_session_status(self, keys: List[str]) -> Dict[str, Union[int, float]]:
+    def get_session_status(self, keys: list[str]) -> dict[str, int | float]:
         """Gets the session status values for 'keys', these keys are taking
         from libtorrent's session status.
 
@@ -648,7 +657,7 @@ class Core(component.Component):
         return status
 
     @export
-    def force_reannounce(self, torrent_ids: List[str]) -> None:
+    def force_reannounce(self, torrent_ids: list[str]) -> None:
         log.debug('Forcing reannouncment to: %s', torrent_ids)
         for torrent_id in torrent_ids:
             self.torrentmanager[torrent_id].force_reannounce()
@@ -663,7 +672,7 @@ class Core(component.Component):
             self.torrentmanager[torrent_id].pause()
 
     @export
-    def pause_torrents(self, torrent_ids: List[str] = None) -> None:
+    def pause_torrents(self, torrent_ids: list[str] = None) -> None:
         """Pauses a list of torrents"""
         if not torrent_ids:
             torrent_ids = self.torrentmanager.get_torrent_list()
@@ -728,7 +737,7 @@ class Core(component.Component):
                 )
 
     @export
-    def move_storage(self, torrent_ids: List[str], dest: str):
+    def move_storage(self, torrent_ids: list[str], dest: str):
         log.debug('Moving storage %s to %s', torrent_ids, dest)
         for torrent_id in torrent_ids:
             if not self.torrentmanager[torrent_id].move_storage(dest):
@@ -765,7 +774,7 @@ class Core(component.Component):
             self.torrentmanager[torrent_id].resume()
 
     @export
-    def resume_torrents(self, torrent_ids: List[str] = None) -> None:
+    def resume_torrents(self, torrent_ids: list[str] = None) -> None:
         """Resumes a list of torrents"""
         if not torrent_ids:
             torrent_ids = self.torrentmanager.get_torrent_list()
@@ -780,26 +789,32 @@ class Core(component.Component):
         diff=False,
         update=False,
         all_keys=False,
+        defer_slow=False,
     ):
         try:
-            status = self.torrentmanager[torrent_id].get_status(
-                torrent_keys, diff, update=update, all_keys=all_keys
-            )
+            torrent = self.torrentmanager[torrent_id]
         except KeyError:
-            import traceback
-
-            traceback.print_exc()
-            # Torrent was probably removed meanwhile
+            # Torrent was removed before status could be fetched
             return {}
 
-        # Ask the plugin manager to fill in the plugin keys
-        if len(plugin_keys) > 0 or all_keys:
-            status.update(self.pluginmanager.get_status(torrent_id, plugin_keys))
-        return status
+        # Passed into get_status rather than merged over its result, so the
+        # plugin values take part in the diff instead of always looking new.
+        plugin_status = None
+        if plugin_keys or all_keys:
+            plugin_status = self.pluginmanager.get_status(torrent_id, plugin_keys)
+
+        return torrent.get_status(
+            torrent_keys,
+            diff,
+            update=update,
+            all_keys=all_keys,
+            plugin_status=plugin_status,
+            defer_slow=defer_slow,
+        )
 
     @export
     def get_torrent_status(
-        self, torrent_id: str, keys: List[str], diff: bool = False
+        self, torrent_id: str, keys: list[str], diff: bool = False
     ) -> dict:
         torrent_keys, plugin_keys = self.torrentmanager.separate_keys(
             keys, [torrent_id]
@@ -813,36 +828,31 @@ class Core(component.Component):
             # contended session mutex. get_torrents_status also serves cache.
             update=False,
             all_keys=not keys,
+            defer_slow=True,
         )
 
     @export
     @maybe_coroutine
     async def get_torrents_status(
-        self, filter_dict: dict, keys: List[str], diff: bool = False
+        self, filter_dict: dict, keys: list[str], diff: bool = False
     ) -> dict:
         """returns all torrents , optionally filtered by filter_dict."""
-        all_keys = not keys
         torrent_ids = self.filtermanager.filter_torrent_ids(filter_dict)
-        status_dict, plugin_keys = await self.torrentmanager.torrents_status_update(
+        return await self.torrentmanager.torrents_status_update(
             torrent_ids, keys, diff=diff
         )
-        # Ask the plugin manager to fill in the plugin keys
-        if len(plugin_keys) > 0 or all_keys:
-            for key in status_dict:
-                status_dict[key].update(self.pluginmanager.get_status(key, plugin_keys))
-        return status_dict
 
     @export
     def get_filter_tree(
-        self, show_zero_hits: bool = True, hide_cat: List[str] = None
-    ) -> Dict:
+        self, show_zero_hits: bool = True, hide_cat: list[str] = None
+    ) -> dict:
         """returns {field: [(value,count)] }
         for use in sidebar(s)
         """
         return self.filtermanager.get_filter_tree(show_zero_hits, hide_cat)
 
     @export
-    def get_session_state(self) -> List[str]:
+    def get_session_state(self) -> list[str]:
         """Returns a list of torrent_ids in the session."""
         # Get the torrent list from the TorrentManager
         return self.torrentmanager.get_torrent_list()
@@ -858,18 +868,79 @@ class Core(component.Component):
         return self.config.get(key)
 
     @export
-    def get_config_values(self, keys: List[str]) -> Dict[str, Any]:
+    def get_config_values(self, keys: list[str]) -> dict[str, Any]:
         """Get the config values for the entered keys"""
         return {key: self.config.get(key) for key in keys}
 
     @export
-    def set_config(self, config: Dict[str, Any]):
-        """Set the config with values from dictionary"""
+    def set_config(self, config: dict[str, Any]) -> dict[str, str]:
+        """Set the config with values from dictionary.
+
+        Args:
+            config: The config keys and values to set.
+
+        Returns:
+            An empty dict if all the values are valid, otherwise an error message for
+            each key with an invalid value. The invalid values are not set.
+        """
+        resolved_config = config.copy()
+        stored_config = config.copy()
+        for key, value in config.items():
+            if not isinstance(value, str):
+                continue
+
+            if key == 'outgoing_interface':
+                resolved_names = [
+                    deluge.common.resolve_win_interface_name(name.strip())
+                    for name in value.split(',')
+                ]
+                resolved_config[key] = ','.join(resolved_names)
+                original_names = [name.strip() for name in value.split(',')]
+                if any(
+                    resolved != original
+                    for resolved, original in zip(resolved_names, original_names)
+                ):
+                    stored_config[key] = resolved_config[key]
+            elif key == 'listen_interface':
+                resolved = deluge.common.resolve_win_interface_name(value.strip())
+                resolved_config[key] = resolved
+                if resolved != value.strip():
+                    stored_config[key] = resolved
+
+        errors = deluge.common.find_invalid_interfaces(resolved_config)
+        for key in tuple(errors):
+            original = config.get(key)
+            resolved = resolved_config.get(key)
+            if not isinstance(original, str) or not isinstance(resolved, str):
+                continue
+
+            original_names = (
+                original.split(',') if key == 'outgoing_interface' else [original]
+            )
+            resolved_names = (
+                resolved.split(',') if key == 'outgoing_interface' else [resolved]
+            )
+            if len(original_names) == len(resolved_names) and all(
+                deluge.common.is_interface(resolved_name.strip())
+                or (
+                    resolved_name.strip() != original_name.strip()
+                    and deluge.common.is_interface_format(resolved_name.strip())
+                )
+                for original_name, resolved_name in zip(original_names, resolved_names)
+            ):
+                del errors[key]
+        for error in errors.values():
+            log.warning('Config value not set: %s', error)
+
         # Load all the values into the configuration
-        for key in config:
+        for key, value in stored_config.items():
             if self.read_only_config_keys and key in self.read_only_config_keys:
                 continue
-            self.config[key] = config[key]
+            if key in errors:
+                continue
+            self.config[key] = value
+
+        return errors
 
     @export
     def get_listen_port(self) -> int:
@@ -888,7 +959,7 @@ class Core(component.Component):
         return -1
 
     @export
-    def get_proxy(self) -> Dict[str, Any]:
+    def get_proxy(self) -> dict[str, Any]:
         """Returns the proxy settings
 
         Returns:
@@ -919,32 +990,32 @@ class Core(component.Component):
         return proxy_dict
 
     @export
-    def get_available_plugins(self) -> List[str]:
+    def get_available_plugins(self) -> list[str]:
         """Returns a list of plugins available in the core"""
         return self.pluginmanager.get_available_plugins()
 
     @export
-    def get_enabled_plugins(self) -> List[str]:
+    def get_enabled_plugins(self) -> list[str]:
         """Returns a list of enabled plugins in the core"""
         return self.pluginmanager.get_enabled_plugins()
 
-    @export
+    @export(AUTH_LEVEL_ADMIN)
     def enable_plugin(self, plugin: str) -> 'defer.Deferred[bool]':
         return self.pluginmanager.enable_plugin(plugin)
 
-    @export
+    @export(AUTH_LEVEL_ADMIN)
     def disable_plugin(self, plugin: str) -> 'defer.Deferred[bool]':
         return self.pluginmanager.disable_plugin(plugin)
 
     @export
-    def force_recheck(self, torrent_ids: List[str]) -> None:
+    def force_recheck(self, torrent_ids: list[str]) -> None:
         """Forces a data recheck on torrent_ids"""
         for torrent_id in torrent_ids:
             self.torrentmanager[torrent_id].force_recheck()
 
     @export
     def set_torrent_options(
-        self, torrent_ids: List[str], options: Dict[str, Any]
+        self, torrent_ids: list[str], options: dict[str, Any]
     ) -> None:
         """Sets the torrent options for torrent_ids
 
@@ -964,7 +1035,7 @@ class Core(component.Component):
 
     @export
     def set_torrent_trackers(
-        self, torrent_id: str, trackers: List[Dict[str, Any]]
+        self, torrent_id: str, trackers: list[dict[str, Any]]
     ) -> None:
         """Sets a torrents tracker list. trackers will be ``[{"url", "tier"}]``"""
         return self.torrentmanager[torrent_id].set_trackers(trackers)
@@ -1137,8 +1208,8 @@ class Core(component.Component):
             self.add_torrent_file(filename, filedump, options)
         return filename, filedump
 
-    @export
-    def upload_plugin(self, filename: str, filedump: Union[str, bytes]) -> None:
+    @export(AUTH_LEVEL_ADMIN)
+    def upload_plugin(self, filename: str, filedump: str | bytes) -> None:
         """This method is used to upload new plugins to the daemon.  It is used
         when connecting to the daemon remotely and installing a new plugin on
         the client side. ``plugin_data`` is a ``xmlrpc.Binary`` object of the file data,
@@ -1155,14 +1226,14 @@ class Core(component.Component):
             _file.write(filedump)
         component.get('CorePluginManager').scan_for_plugins()
 
-    @export
+    @export(AUTH_LEVEL_ADMIN)
     def rescan_plugins(self) -> None:
         """Re-scans the plugin folders for new plugins"""
         component.get('CorePluginManager').scan_for_plugins()
 
     @export
     def rename_files(
-        self, torrent_id: str, filenames: List[Tuple[int, str]]
+        self, torrent_id: str, filenames: list[tuple[int, str]]
     ) -> defer.Deferred:
         """Rename files in ``torrent_id``.  Since this is an asynchronous operation by
         libtorrent, watch for the TorrentFileRenamedEvent to know when the
@@ -1205,7 +1276,7 @@ class Core(component.Component):
         return self.torrentmanager[torrent_id].rename_folder(folder, new_folder)
 
     @export
-    def queue_top(self, torrent_ids: List[str]) -> None:
+    def queue_top(self, torrent_ids: list[str]) -> None:
         log.debug('Attempting to queue %s to top', torrent_ids)
         # torrent_ids must be sorted in reverse before moving to preserve order
         for torrent_id in sorted(
@@ -1219,7 +1290,7 @@ class Core(component.Component):
                 log.warning('torrent_id: %s does not exist in the queue', torrent_id)
 
     @export
-    def queue_up(self, torrent_ids: List[str]) -> None:
+    def queue_up(self, torrent_ids: list[str]) -> None:
         log.debug('Attempting to queue %s to up', torrent_ids)
         torrents = (
             (self.torrentmanager.get_queue_position(torrent_id), torrent_id)
@@ -1244,7 +1315,7 @@ class Core(component.Component):
                 prev_queue_position = queue_position
 
     @export
-    def queue_down(self, torrent_ids: List[str]) -> None:
+    def queue_down(self, torrent_ids: list[str]) -> None:
         log.debug('Attempting to queue %s to down', torrent_ids)
         torrents = (
             (self.torrentmanager.get_queue_position(torrent_id), torrent_id)
@@ -1269,7 +1340,7 @@ class Core(component.Component):
                 prev_queue_position = queue_position
 
     @export
-    def queue_bottom(self, torrent_ids: List[str]) -> None:
+    def queue_bottom(self, torrent_ids: list[str]) -> None:
         log.debug('Attempting to queue %s to bottom', torrent_ids)
         # torrent_ids must be sorted before moving to preserve order
         for torrent_id in sorted(
@@ -1283,11 +1354,11 @@ class Core(component.Component):
                 log.warning('torrent_id: %s does not exist in the queue', torrent_id)
 
     @export
-    def glob(self, path: str) -> List[str]:
+    def glob(self, path: str) -> list[str]:
         return glob.glob(path)
 
     @export
-    def test_listen_port(self) -> 'defer.Deferred[Optional[bool]]':
+    def test_listen_port(self) -> 'defer.Deferred[bool | None]':
         """Checks if the active port is open
 
         Returns:
@@ -1347,16 +1418,16 @@ class Core(component.Component):
         return LT_VERSION
 
     @export
-    def get_completion_paths(self, args: Dict[str, Any]) -> Dict[str, Any]:
+    def get_completion_paths(self, args: dict[str, Any]) -> dict[str, Any]:
         """Returns the available path completions for the input value."""
         return path_chooser_common.get_completion_paths(args)
 
     @export(AUTH_LEVEL_ADMIN)
-    def get_known_accounts(self) -> List[Dict[str, Any]]:
+    def get_known_accounts(self) -> list[dict[str, Any]]:
         return self.authmanager.get_known_accounts()
 
     @export(AUTH_LEVEL_NONE)
-    def get_auth_levels_mappings(self) -> Tuple[Dict[str, int], Dict[int, str]]:
+    def get_auth_levels_mappings(self) -> tuple[dict[str, int], dict[int, str]]:
         return (AUTH_LEVELS_MAPPING, AUTH_LEVELS_MAPPING_REVERSE)
 
     @export(AUTH_LEVEL_ADMIN)

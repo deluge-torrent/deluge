@@ -7,6 +7,8 @@
 #
 
 import base64
+import struct
+from unittest.mock import Mock, patch
 
 import pytest
 import rencode
@@ -31,6 +33,9 @@ class TransferTestClass(DelugeTransferProtocol):
         This simulates the write method of the self.transport in DelugeTransferProtocol.
         """
         self.messages_out.append(message)
+
+    def loseConnection(self):  # NOQA: N802
+        pass
 
     def message_received(self, message):
         """
@@ -171,6 +176,29 @@ class TestDelugeTransferProtocol:
         # Get the data as sent by DelugeTransferProtocol
         messages = self.transfer.get_messages_in().pop(0)
         assert rencode.dumps(self.msg1) == rencode.dumps(messages)
+
+    def test_receive_message_at_size_limit(self):
+        message = base64.b64decode(self.msg1_expected_compressed_base64)
+        self.transfer.max_message_size = len(message) - 5
+
+        self.transfer.dataReceived(message)
+
+        messages = self.transfer.get_messages_in()
+        assert len(messages) == 1
+        assert rencode.dumps(self.msg1) == rencode.dumps(messages[0])
+
+    def test_reject_oversized_message_before_decoding(self):
+        self.transfer.max_message_size = 4 * 1024
+        self.transfer.transport = Mock()
+        message = struct.pack('!BI', 1, self.transfer.max_message_size + 1)
+
+        with patch.object(self.transfer, '_handle_complete_message') as decode:
+            self.transfer.dataReceived(message)
+
+        decode.assert_not_called()
+        self.transfer.transport.loseConnection.assert_called_once_with()
+        assert self.transfer._buffer == b''
+        assert self.transfer._message_length == 0
 
     def test_receive_old_message(self):
         """

@@ -51,7 +51,7 @@ Deluge.details.StatusTab = Ext.extend(Ext.Panel, {
     clear: function () {
         this.progressBar.updateProgress(0, ' ');
         for (var k in this.fields) {
-            this.fields[k].innerHTML = '';
+            this.fields[k].textContent = '';
         }
     },
 
@@ -93,7 +93,7 @@ Deluge.details.StatusTab = Ext.extend(Ext.Panel, {
         var data = {
             downloaded: fsize(status.total_done, true),
             uploaded: fsize(status.total_uploaded, true),
-            share: status.ratio == -1 ? '&infin;' : status.ratio.toFixed(3),
+            share: status.ratio == -1 ? '\u221e' : status.ratio.toFixed(3),
             announce: ftime(status.next_announce),
             tracker_status: status.tracker_status,
             downspeed: status.download_payload_rate
@@ -102,7 +102,7 @@ Deluge.details.StatusTab = Ext.extend(Ext.Panel, {
             upspeed: status.upload_payload_rate
                 ? fspeed(status.upload_payload_rate)
                 : '0.0 KiB/s',
-            eta: status.eta < 0 ? '&infin;' : ftime(status.eta),
+            eta: status.eta < 0 ? '\u221e' : ftime(status.eta),
             pieces: status.num_pieces + ' (' + fsize(status.piece_length) + ')',
             seeds: seeds,
             peers: peers,
@@ -147,7 +147,8 @@ Deluge.details.StatusTab = Ext.extend(Ext.Panel, {
             ')';
 
         for (var field in this.fields) {
-            this.fields[field].innerHTML = data[field];
+            if (!Ext.isDefined(data[field])) continue;
+            this.fields[field].textContent = data[field];
         }
         var text = status.state + ' ' + status.progress.toFixed(2) + '%';
         this.progressBar.updateProgress(status.progress / 100.0, text);

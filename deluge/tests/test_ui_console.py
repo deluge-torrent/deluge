@@ -5,11 +5,15 @@
 #
 
 import argparse
+from unittest import mock
 
 import pytest
+from twisted.internet import defer
 
+from deluge.ui.console.cmdline.commands import config as config_command
 from deluge.ui.console.cmdline.commands.add import Command
 from deluge.ui.console.cmdline.commands.config import json_eval
+from deluge.ui.console.modes.preferences import preferences
 from deluge.ui.console.widgets.fields import TextInput
 
 
@@ -78,3 +82,102 @@ class TestUIConsoleCommands:
         # Empty values to clear config key.
         assert json_eval('[]') == []
         assert json_eval('') == ''
+
+    @pytest.mark.parametrize(
+        'result, output',
+        [
+            ({'listen_interface': 'Invalid'}, '{!error!}Invalid'),
+            ({}, '{!success!}Configuration value successfully updated.'),
+            # Older daemons return None.
+            (None, '{!success!}Configuration value successfully updated.'),
+        ],
+    )
+    def test_config_set_result(self, result, output):
+        components = {
+            'ConsoleUI': mock.Mock(),
+            'CoreConfig': {'listen_interface': ''},
+        }
+        options = argparse.Namespace(set='listen_interface', values=['nope0'])
+        with (
+            mock.patch.object(config_command.component, 'get', components.get),
+            mock.patch.object(config_command, 'client') as client,
+        ):
+            client.core.set_config.return_value = defer.succeed(result)
+            config_command.Command().handle(options)
+
+        client.core.set_config.assert_called_once_with({'listen_interface': 'nope0'})
+        components['ConsoleUI'].write.assert_called_with(output)
+
+
+class TestUIConsolePreferences:
+    @pytest.fixture(autouse=True)
+    def set_up(self, monkeypatch):
+        self.client = mock.Mock()
+        self.client.connected.return_value = True
+        self.consoleui = mock.Mock()
+        monkeypatch.setattr(preferences, 'client', self.client)
+        monkeypatch.setattr(
+            preferences.component, 'get', {'ConsoleUI': self.consoleui}.get
+        )
+
+        # Skip init since it requires a curses screen.
+        self.prefs = preferences.Preferences.__new__(preferences.Preferences)
+        self.prefs.core_config = {'listen_interface': '', 'dht': True}
+        self.prefs.parent_mode = mock.Mock()
+        self.prefs.panes = [mock.Mock()]
+        self.prefs.report_message = mock.Mock()
+        self.prefs.refresh = mock.Mock()
+
+    def apply_prefs(self, config, result=None):
+        self.client.core.set_config.return_value = defer.succeed(result)
+        self.prefs.panes[0].add_config_values = lambda conf: conf.update(config)
+        return self.prefs._apply_prefs()
+
+    def test_apply_malformed_interface(self):
+        assert not self.apply_prefs({'listen_interface': '127.', 'dht': False})
+
+        self.client.core.set_config.assert_not_called()
+        self.prefs.report_message.assert_called_once()
+        assert self.prefs.core_config == {'listen_interface': '', 'dht': True}
+
+    def test_apply_unchanged_malformed_interface(self):
+        """Ensure an existing malformed value does not stop others being applied."""
+        self.prefs.core_config['listen_interface'] = '127.'
+        assert self.apply_prefs({'listen_interface': '127.', 'dht': False})
+        self.client.core.set_config.assert_called_once_with({'dht': False})
+
+    def test_apply_unsupported_key(self):
+        """Ensure a key the daemon does not have is not sent and others are applied."""
+        assert self.apply_prefs({'announce_to_all_tiers': False, 'dht': False})
+
+        self.client.core.set_config.assert_called_once_with({'dht': False})
+        assert self.prefs.core_config == {'listen_interface': '', 'dht': False}
+
+    @pytest.mark.parametrize('is_active', [True, False])
+    def test_apply_interface_rejected_by_daemon(self, is_active):
+        self.consoleui.is_active_mode.return_value = is_active
+        assert self.apply_prefs(
+            {'listen_interface': 'nope0', 'dht': False},
+            result={'listen_interface': 'Invalid'},
+        )
+
+        expected = {'listen_interface': '', 'dht': False}
+        assert self.prefs.core_config == expected
+        self.prefs.panes[0].update_values.assert_called_once_with(expected)
+        # The mode on screen has to be the one to show the error.
+        shown, hidden = self.prefs, self.prefs.parent_mode
+        if not is_active:
+            shown, hidden = hidden, shown
+        assert shown.report_message.call_args.args[1] == 'Invalid'
+        hidden.report_message.assert_not_called()
+
+    @pytest.mark.parametrize('result', [{}, None])
+    def test_apply_valid_interface(self, result):
+        config = {'listen_interface': 'eth0', 'dht': True}
+        assert self.apply_prefs(config, result=result)
+
+        self.client.core.set_config.assert_called_once_with(
+            {'listen_interface': 'eth0'}
+        )
+        self.prefs.report_message.assert_not_called()
+        assert self.prefs.core_config == config

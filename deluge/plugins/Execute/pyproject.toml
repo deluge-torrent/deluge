@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "Execute"
+version = "1.3"
+description = "Plugin to execute a command upon an event"
+license = "GPL-3.0-or-later"
+authors = [{ name = "Damien Churchill", email = "damoxc@gmail.com" }]
+
+[project.urls]
+Homepage = "http://deluge-torrent.org"
+
+[project.entry-points."deluge.plugin.core"]
+Execute = "deluge_execute:CorePlugin"
+
+[project.entry-points."deluge.plugin.gtk3ui"]
+Execute = "deluge_execute:Gtk3UIPlugin"
+
+[project.entry-points."deluge.plugin.web"]
+Execute = "deluge_execute:WebUIPlugin"
+
+[tool.setuptools.packages.find]
+include = ["deluge_execute", "deluge_execute.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+deluge_execute = ["data/*"]

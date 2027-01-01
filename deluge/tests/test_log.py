@@ -10,7 +10,10 @@
 import logging
 import warnings
 
+import pytest
+
 from deluge.conftest import BaseTestCase
+from deluge.decorators import DelugeDeprecationWarning, deprecated
 from deluge.log import setup_logger
 
 
@@ -28,7 +31,7 @@ class TestLog(BaseTestCase):
             # Cause all warnings to always be triggered.
             warnings.simplefilter('always')
             LOG.debug('foo')
-            assert w[-1].category is DeprecationWarning
+            assert w[-1].category is DelugeDeprecationWarning
 
     # def test_twisted_error_log(self):
     #    from twisted.internet import defer
@@ -45,3 +48,27 @@ class TestLog(BaseTestCase):
     #
     #    d.addCallback(call)
     #    return d
+
+
+@pytest.fixture()
+def warnings_log(caplog):
+    """Reset captureWarnings so it reinstalls over pytest's per-test recorder."""
+    logging.captureWarnings(False)
+    setup_logger('warning')
+    return caplog
+
+
+@pytest.mark.parametrize('category', [UserWarning, DelugeDeprecationWarning])
+def test_warning_logged(warnings_log, category):
+    warnings.warn('some warning', category)
+    assert 'some warning' in warnings_log.text
+
+
+def test_deprecated_logged_once_per_call_site(warnings_log):
+    @deprecated
+    def old():
+        pass
+
+    for _ in range(3):
+        old()
+    assert warnings_log.text.count('Call to deprecated function old.') == 1
