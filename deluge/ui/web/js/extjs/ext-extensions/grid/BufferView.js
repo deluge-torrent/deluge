@@ -85,15 +85,64 @@ Ext.ux.grid.BufferView = Ext.extend(Ext.grid.GridView, {
     },
 
     getVisibleRows: function () {
-        var count = this.getVisibleRowCount(),
-            sc = this.scroller.dom.scrollTop,
-            start =
-                sc === 0
-                    ? 0
-                    : Math.floor(sc / this.getCalculatedRowHeight()) - 1;
+        if (this.cachedVisibleRows) {
+            return this.cachedVisibleRows;
+        }
+        var count = this.ds.getCount(),
+            rows = this.getRows(),
+            scroller = this.scroller.dom;
+
+        if (count > 0 && rows.length === count) {
+            // Locate the visible rows from their actual on-screen positions
+            // rather than assuming a fixed row height. Rendered row heights can
+            // differ from rowHeight + borderHeight (e.g. Firefox snapping
+            // borders to device pixels at fractional display scaling, browser
+            // zoom, fonts), and the error accumulates with the row index.
+            var sr = scroller.getBoundingClientRect(),
+                lo = 0,
+                hi = count - 1,
+                mid;
+            // first row whose bottom edge is below the top of the scroller
+            while (lo < hi) {
+                mid = (lo + hi) >> 1;
+                if (rows[mid].getBoundingClientRect().bottom <= sr.top) {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            var first = lo,
+                last = first;
+            while (
+                last < count - 1 &&
+                rows[last + 1].getBoundingClientRect().top < sr.bottom
+            ) {
+                last++;
+            }
+            return {
+                first: Math.max(first - 1, 0),
+                last: Math.min(last + 1, count - 1),
+            };
+        }
+
+        // DOM rows don't match the store yet (e.g. during a full render):
+        // estimate, using the measured average row height when possible.
+        var rh = this.getCalculatedRowHeight();
+        if (rows.length > 0) {
+            var measured =
+                this.mainBody.dom.getBoundingClientRect().height / rows.length;
+            if (measured > 0) {
+                rh = measured;
+            }
+        }
+        var visibleHeight = scroller.clientHeight,
+            visibleCount =
+                visibleHeight < 1 ? 0 : Math.ceil(visibleHeight / rh),
+            sc = scroller.scrollTop,
+            start = sc === 0 ? 0 : Math.floor(sc / rh) - 1;
         return {
             first: Math.max(start, 0),
-            last: Math.min(start + count + 2, this.ds.getCount() - 1),
+            last: Math.min(start + visibleCount + 2, count - 1),
         };
     },
 
@@ -199,20 +248,27 @@ Ext.ux.grid.BufferView = Ext.extend(Ext.grid.GridView, {
                 cs = this.getColumnData(),
                 vr = this.getVisibleRows(),
                 row;
-            for (var i = vr.first; i <= vr.last; i++) {
-                // if row is NOT rendered and is visible, render it
-                if (!this.isRowRendered(i) && (row = this.getRow(i))) {
-                    var html = this.doRender(
-                        cs,
-                        [ds.getAt(i)],
-                        ds,
-                        i,
-                        cm.getColumnCount(),
-                        g.stripeRows,
-                        true
-                    );
-                    row.innerHTML = html;
+            // doRender() is called per row below and would otherwise
+            // re-measure the DOM (forcing a reflow) after every row write.
+            this.cachedVisibleRows = vr;
+            try {
+                for (var i = vr.first; i <= vr.last; i++) {
+                    // if row is NOT rendered and is visible, render it
+                    if (!this.isRowRendered(i) && (row = this.getRow(i))) {
+                        var html = this.doRender(
+                            cs,
+                            [ds.getAt(i)],
+                            ds,
+                            i,
+                            cm.getColumnCount(),
+                            g.stripeRows,
+                            true
+                        );
+                        row.innerHTML = html;
+                    }
                 }
+            } finally {
+                this.cachedVisibleRows = null;
             }
             this.clean();
         }

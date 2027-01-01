@@ -9,6 +9,7 @@ import threading
 import time
 from base64 import b64encode
 from unittest import mock
+from unittest.mock import AsyncMock
 
 import pytest
 from twisted.internet import defer, reactor
@@ -26,11 +27,6 @@ from deluge.core.core import Core
 from deluge.core.rpcserver import RPCServer
 from deluge.core.torrent import Torrent
 from deluge.core.torrentmanager import TorrentManager, TorrentState
-
-try:
-    from unittest.mock import AsyncMock
-except ImportError:
-    from mock import AsyncMock
 
 
 class TestTorrent(BaseTestCase):
@@ -73,7 +69,7 @@ class TestTorrent(BaseTestCase):
         torrent.update_state()
         assert torrent.state == state
 
-    def assert_state_wait(self, torrent, expected, timeout=1, interval=0.2):
+    def assert_state_wait(self, torrent, expected, timeout=5, interval=0.1):
         """Assert state but retry with timeout e.g. Allow for async lt alerts"""
         start = time.time()
 
@@ -87,17 +83,18 @@ class TestTorrent(BaseTestCase):
 
     def get_torrent_atp(self, filename):
         filename = common.get_test_data_file(filename)
-        with open(filename, 'rb') as _file:
-            info = lt.torrent_info(lt.bdecode(_file.read()))
-        atp = {
-            'ti': info,
-            'save_path': os.getcwd(),
-            'storage_mode': lt.storage_mode_t.storage_mode_sparse,
-            'flags': (
-                lt.torrent_flags.auto_managed
-                | lt.torrent_flags.duplicate_is_error & ~lt.torrent_flags.paused
-            ),
-        }
+        if hasattr(lt, 'load_torrent_file'):
+            atp = lt.load_torrent_file(filename)
+        else:
+            atp = lt.add_torrent_params()
+            with open(filename, 'rb') as _file:
+                atp.ti = lt.torrent_info(lt.bdecode(_file.read()))
+        atp.save_path = os.getcwd()
+        atp.storage_mode = lt.storage_mode_t.storage_mode_sparse
+        atp.flags = (
+            lt.torrent_flags.auto_managed
+            | lt.torrent_flags.duplicate_is_error & ~lt.torrent_flags.paused
+        )
         return atp
 
     async def test_set_file_priorities(self):
@@ -201,6 +198,57 @@ class TestTorrent(BaseTestCase):
             assert priorities[i] == 4
 
         # self.print_priority_list(priorities)
+
+    def wait_for_file_prio_alert(self):
+        prios_set = defer.Deferred()
+        prios_set.addTimeout(1.5, reactor)
+        component.get('AlertManager').register_handler(
+            'file_prio_alert', lambda a: prios_set.called or prios_set.callback(True)
+        )
+        return prios_set
+
+    @pytest.mark.skipif(
+        not hasattr(lt, 'file_prio_alert'),
+        reason='libtorrent before 2.0.3 has no file_prio_alert',
+    )
+    async def test_set_file_priorities_with_prioritize_first_last_pieces(self):
+        prios_set = self.wait_for_file_prio_alert()
+        atp = self.get_torrent_atp('dir_with_6_files.torrent')
+        handle = self.session.add_torrent(atp)
+        options = {
+            # Only the third file is wanted, which is in pieces 0 to 51.
+            'file_priorities': [0, 0, 4, 0, 0, 0, 0],
+            'prioritize_first_last_pieces': True,
+        }
+        torrent = Torrent(handle, options)
+        self.core.torrentmanager.torrents[torrent.torrent_id] = torrent
+
+        # The piece priorities are reset by lt when the file priorities are set.
+        await prios_set
+        expected = [7] * 2 + [4] * 48 + [7] * 2 + [0] * 411
+        assert handle.get_piece_priorities() == expected
+
+    @pytest.mark.skipif(
+        not hasattr(lt, 'file_prio_alert'),
+        reason='libtorrent before 2.0.3 has no file_prio_alert',
+    )
+    async def test_set_prioritize_first_last_pieces_ignores_old_priorities(self):
+        file_priorities = [0, 0, 4, 0, 0, 0, 0]
+        prios_set = self.wait_for_file_prio_alert()
+        atp = self.get_torrent_atp('dir_with_6_files.torrent')
+        handle = self.session.add_torrent(atp)
+        handle.prioritize_files(file_priorities)
+        await prios_set
+        # As left in the resume data when the skipped files were not respected.
+        handle.prioritize_pieces([4] * 463)
+
+        options = {
+            'file_priorities': file_priorities,
+            'prioritize_first_last_pieces': True,
+        }
+        self.torrent = Torrent(handle, options)
+        expected = [7] * 2 + [4] * 48 + [7] * 2 + [0] * 411
+        assert handle.get_piece_priorities() == expected
 
     def test_torrent_error_data_missing(self):
         if VersionSplit(lt.__version__) > VersionSplit('2.0.7.0'):
@@ -544,3 +592,21 @@ class TestTorrent(BaseTestCase):
             # Advance time and verify cache expires and updates
             mock_time.return_value += 10
             assert torrent.status == 2
+
+    def test_get_status_diff_merges_prev_status(self):
+        """Interleaved diff requests for different keys must not clobber prev_status."""
+        atp = self.get_torrent_atp('test_torrent.file.torrent')
+        handle = self.session.add_torrent(atp)
+        torrent = Torrent(handle, {})
+
+        # First diff request for ['name'] records 'name' in prev_status
+        first = torrent.get_status(['name'], diff=True)
+        assert 'name' in first
+
+        # Second diff request for ['state'] should merge into prev_status, not replace it
+        second = torrent.get_status(['state'], diff=True)
+        assert 'state' in second
+
+        # Third diff request for ['name'] with no change must return an empty diff
+        third = torrent.get_status(['name'], diff=True)
+        assert third == {}

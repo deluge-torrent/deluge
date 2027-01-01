@@ -8,6 +8,7 @@
 
 import argparse
 import sys
+from base64 import b64encode
 from io import StringIO
 from unittest import mock
 
@@ -22,9 +23,18 @@ import deluge.ui.web.server
 from deluge.common import get_localhost_auth, windows_check
 from deluge.conftest import BaseTestCase
 from deluge.ui import ui_entry
+from deluge.ui.client import client
 from deluge.ui.web.server import DelugeWeb
 
 from . import common
+
+# Allow running other tests without GTKUI dependencies available
+try:
+    from deluge.ui.gtk3 import gtkui
+except (ImportError, ValueError):
+    gtkui_libs_available = False
+else:
+    gtkui_libs_available = True
 
 DEBUG_COMMAND = False
 
@@ -132,13 +142,12 @@ class GtkUIBaseTestCase(UIBaseTestCase):
     def test_start_gtk3ui(self):
         self.patch(sys, 'argv', self.var['sys_arg_cmd'])
 
-        from deluge.ui.gtk3 import gtkui
-
         with mock.patch.object(gtkui.GtkUI, 'start', autospec=True):
             self.exec_command()
 
 
 @pytest.mark.gtkui
+@pytest.mark.skipif(not gtkui_libs_available, reason='GTKUI dependencies not available')
 class TestGtkUIDelugeScriptEntry(BaseTestCase, GtkUIBaseTestCase):
     @pytest.fixture(autouse=True)
     def set_var(self, request):
@@ -150,6 +159,7 @@ class TestGtkUIDelugeScriptEntry(BaseTestCase, GtkUIBaseTestCase):
 
 
 @pytest.mark.gtkui
+@pytest.mark.skipif(not gtkui_libs_available, reason='GTKUI dependencies not available')
 class TestGtkUIScriptEntry(BaseTestCase, GtkUIBaseTestCase):
     @pytest.fixture(autouse=True)
     def set_var(self, request):
@@ -383,6 +393,22 @@ class ConsoleUIWithDaemonBaseTestCase(UIBaseTestCase):
         assert std_output.startswith('Total upload: ')
         assert std_output.endswith(' Moving: 0\n')
 
+    @pytest.mark.parametrize('state, listed', [('Paused', True), ('Seeding', False)])
+    async def test_console_command_info_state(self, state, listed):
+        filename = common.get_test_data_file('test.torrent')
+        with open(filename, 'rb') as _file:
+            filedump = b64encode(_file.read())
+        torrent_id = await client.core.add_torrent_file(
+            'test.torrent', filedump, {'add_paused': True}
+        )
+        self.patch_arg_command([f'info --state {state}'])
+        fd = StringFileDescriptor(sys.stdout)
+        self.patch(sys, 'stdout', fd)
+
+        await self.exec_command()
+
+        assert (torrent_id in fd.out.getvalue()) == listed
+
     async def test_console_command_config_set_download_location(self):
         fd = StringFileDescriptor(sys.stdout)
         self.patch_arg_command(['config --set download_location /downloads'])
@@ -392,6 +418,16 @@ class ConsoleUIWithDaemonBaseTestCase(UIBaseTestCase):
         std_output = fd.out.getvalue()
         assert std_output.startswith('Setting "download_location" to: \'/downloads\'')
         assert std_output.endswith('Configuration value successfully updated.\n')
+
+    async def test_console_command_config_set_invalid_interface(self):
+        fd = StringFileDescriptor(sys.stdout)
+        self.patch_arg_command(['config --set listen_interface nope0'])
+        self.patch(sys, 'stdout', fd)
+
+        await self.exec_command()
+        std_output = fd.out.getvalue()
+        assert 'Invalid listen_interface' in std_output
+        assert 'successfully updated' not in std_output
 
 
 @pytest.mark.usefixtures('daemon', 'client', 'base_fixture')

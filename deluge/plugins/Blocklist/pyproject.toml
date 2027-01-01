@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "Blocklist"
+version = "1.4"
+description = "Download and import IP blocklists"
+license = "GPL-3.0-or-later"
+authors = [{ name = "John Garland", email = "johnnybg+deluge@gmail.com" }]
+
+[project.urls]
+Homepage = "http://deluge-torrent.org"
+
+[project.entry-points."deluge.plugin.core"]
+Blocklist = "deluge_blocklist:CorePlugin"
+
+[project.entry-points."deluge.plugin.gtk3ui"]
+Blocklist = "deluge_blocklist:Gtk3UIPlugin"
+
+[project.entry-points."deluge.plugin.web"]
+Blocklist = "deluge_blocklist:WebUIPlugin"
+
+[tool.setuptools.packages.find]
+include = ["deluge_blocklist", "deluge_blocklist.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+deluge_blocklist = ["data/*"]
