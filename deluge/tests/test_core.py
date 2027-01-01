@@ -7,6 +7,7 @@ import base64
 import os
 from base64 import b64encode
 from hashlib import sha1 as sha
+from unittest import mock
 
 import pytest
 import pytest_twisted
@@ -388,6 +389,37 @@ class TestCore(BaseTestCase):
         assert len(val) == 2
         assert val[0] == ('invalidid1', 'torrent_id invalidid1 not in session.')
         assert val[1] == ('invalidid2', 'torrent_id invalidid2 not in session.')
+
+    def test_webtorrent_stun_server_supported(self):
+        session = mock.Mock()
+        session.get_settings.return_value = {'webtorrent_stun_server': ''}
+        with (
+            mock.patch.object(self.core, 'session', session),
+            mock.patch.object(self.core, 'apply_session_setting') as apply_setting,
+        ):
+            self.core.preferencesmanager._on_set_webtorrent_stun_server(
+                'webtorrent_stun_server', 'stun.example:3478'
+            )
+        apply_setting.assert_called_once_with(
+            'webtorrent_stun_server', 'stun.example:3478'
+        )
+
+    def test_webtorrent_stun_server_unsupported(self):
+        session = mock.Mock()
+        session.get_settings.return_value = {}
+        with (
+            mock.patch.object(self.core, 'session', session),
+            mock.patch.object(self.core, 'apply_session_setting') as apply_setting,
+            mock.patch('deluge.core.preferencesmanager.log.warning') as warning,
+        ):
+            self.core.preferencesmanager._on_set_webtorrent_stun_server(
+                'webtorrent_stun_server', 'stun.example:3478'
+            )
+        apply_setting.assert_not_called()
+        warning.assert_called_once_with(
+            'Libtorrent does not support WebTorrent setting %s',
+            'webtorrent_stun_server',
+        )
 
     def test_get_session_status(self):
         status = self.core.get_session_status(
