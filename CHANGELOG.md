@@ -50,6 +50,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix daemon stalls on tracker replies by deferring scrape checks to the next state update. (#538)
 - Fix slow startup time (especially in Console UI) caused by `inspect.stack()` in `overrides()`. (#511)
 - Fix daemon stalls when viewing Peers/Files tabs or moving torrents by fetching slow status keys off the reactor thread. (#537)
+- Change moves of finished torrents to another drive or network share to run in the background, one at a time, with progress. The original is only deleted once the copy has been verified. (#4006)
 
 ### GTK UI
 

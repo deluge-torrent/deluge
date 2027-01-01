@@ -18,15 +18,24 @@ import os
 import socket
 import threading
 import time
+from collections import namedtuple
 from urllib.parse import urlparse
 
 from twisted.internet import reactor, threads
-from twisted.internet.defer import Deferred, DeferredList, maybeDeferred
+from twisted.internet.defer import (
+    Deferred,
+    DeferredList,
+    DeferredLock,
+    ensureDeferred,
+    maybeDeferred,
+)
+from twisted.python.failure import Failure
 
 import deluge.component as component
 from deluge._libtorrent import lt
 from deluge.common import decode_bytes
 from deluge.configmanager import ConfigManager, get_config_dir
+from deluge.core import filecopy
 from deluge.core.authmanager import AUTH_LEVEL_ADMIN
 from deluge.decorators import deprecated
 from deluge.event import (
@@ -44,6 +53,15 @@ SLOW_STATUS_KEYS = ('file_progress', 'peers', 'pieces')
 # pygeoip in STANDARD mode seeks a shared file descriptor, so guard concurrent
 # get_peers() lookups across the TorrentStatus worker pool.
 _geoip_lock = threading.Lock()
+
+
+# One Deluge-managed move between volumes at a time, copy and verification.
+_move_lock = DeferredLock()
+# Seconds to wait for libtorrent to write out a finished download.
+CACHE_FLUSH_TIMEOUT = 300
+
+# What to clean up once libtorrent confirms it uses the copied files.
+_MovedFiles = namedtuple('_MovedFiles', 'source sources created')
 
 LT_TORRENT_STATE_MAP = {
     'queued_for_checking': 'Checking',
@@ -274,6 +292,12 @@ class Torrent:
         self.statusmsg = None
         self.state = None
         self.moving_storage_dest_path = None
+        # Set while Deluge itself copies the data to another volume.
+        self.copy_progress = None
+        # Set from pointing libtorrent at the copied files until the source is gone.
+        self._moved_files = None
+        self._removing_source = False
+        self._cache_flushed = None
         self.tracker_status = ''
         self.tracker_host = None
         self.scrape_check_pending = False
@@ -711,7 +735,7 @@ class Torrent:
                 set_flag=False,
             )
             self.set_status_message(decode_bytes(status_error))
-        elif status.moving_storage:
+        elif status.moving_storage or self.copy_progress is not None:
             self.state = 'Moving'
         elif not session_paused and status.paused and status.auto_managed:
             self.state = 'Queued'
@@ -1071,8 +1095,13 @@ class Torrent:
             files = [os.path.join(path, f) for f in files]
             return sum(os.stat(f).st_size for f in files if os.path.exists(f))
 
+        # Can run in a worker thread while the reactor thread clears this.
+        copy_progress = self.copy_progress
+
         if self.state == 'Error':
             progress = 100.0
+        elif self.state == 'Moving' and copy_progress is not None:
+            progress = copy_progress.percent
         elif self.state == 'Moving':
             # Check if torrent has downloaded any data yet.
             if self.status.total_done:
@@ -1523,6 +1552,20 @@ class Torrent:
                 )
                 return False
 
+        if self.copy_progress is not None or self._moved_files:
+            log.warning('Torrent %s is already being moved', self.torrent_id)
+            return False
+
+        if self._can_copy_move():
+            self._copy_move_storage(dest)
+        elif not self._lt_move_storage(dest):
+            return False
+        self.moving_storage_dest_path = dest
+        self.update_state()
+        return True
+
+    def _lt_move_storage(self, dest):
+        """Have libtorrent move the data, returns True if it accepted the request."""
         try:
             # lt needs utf8 byte-string. Otherwise if wstrings enabled, unicode string.
             # Keyword argument flags=2 (dont_replace) dont overwrite target files but delete source.
@@ -1533,9 +1576,313 @@ class Torrent:
         except RuntimeError as ex:
             log.error('Error calling libtorrent move_storage: %s', ex)
             return False
-        self.moving_storage_dest_path = dest
-        self.update_state()
         return True
+
+    def _can_copy_move(self):
+        """Whether Deluge may copy the data itself instead of libtorrent.
+
+        Whether the destination really is on another volume is decided in a
+        thread to avoid blocking on network filesystems here. Uses the cached
+        status and Deluge's own record of file priorities, as synchronous
+        libtorrent calls can block the reactor while the network thread is busy.
+        """
+        if (
+            not hasattr(lt.move_flags_t, 'reset_save_path_unchecked')
+            or not self.has_metadata
+        ):
+            return False
+
+        # The copy is verified with v1 piece hashes. Without info_hashes()
+        # libtorrent is too old for any other kind.
+        info_hashes = getattr(self.torrent_info, 'info_hashes', None)
+        if info_hashes and not info_hashes().has_v1():
+            return False
+
+        status = self.status
+        if not status.is_seeding or status.moving_storage:
+            return False
+
+        # libtorrent keeps the pieces of skipped files in a part file and
+        # recreates symlinks, so leave torrents with those to it. Pad files are
+        # always skipped and never on disk.
+        file_storage = self._get_file_storage()
+        priorities = self.options['file_priorities']
+        for index in range(file_storage.num_files()):
+            flags = file_storage.file_flags(index)
+            if flags & lt.file_flags_t.flag_symlink:
+                return False
+            if (
+                index < len(priorities)
+                and priorities[index] == 0
+                and not flags & lt.file_flags_t.flag_pad_file
+            ):
+                return False
+        return True
+
+    def _copy_move_storage(self, dest):
+        """Move the data to another volume by copy, verify and delete.
+
+        On the same volume, or when a part file exists, libtorrent moves the
+        data. Otherwise the files are copied in a thread, then read back and
+        checked against the torrent's v1 piece hashes. Only then is libtorrent
+        pointed at the copy, and the source deleted once it confirms that, see
+        :meth:`on_storage_moved`. Files already at the destination are kept,
+        like libtorrent's ``dont_replace``, and verified as well.
+
+        One copy runs at a time, including its verification, so that they do
+        not compete for the same disk or share.
+        """
+        progress = filecopy.CopyProgress()
+        self.copy_progress = progress
+        created = []
+
+        def check_cancelled():
+            if progress.cancelled or not self._is_in_session():
+                raise filecopy.CopyCancelled()
+
+        def needs_copy():
+            source = decode_bytes(self.handle.status().save_path)
+            part_file = os.path.join(source, f'.{self.torrent_id}.parts')
+            return not os.path.exists(part_file) and not filecopy.is_same_device(
+                source, dest
+            )
+
+        def copy_and_verify():
+            # Synchronous libtorrent calls, so not done on the reactor thread.
+            source = decode_bytes(self.handle.status().save_path)
+            torrent_files = self.get_files()
+            file_storage = self._get_file_storage()
+            piece_hashes = [
+                self.torrent_info.hash_for_piece(index)
+                for index in range(self.torrent_info.num_pieces())
+            ]
+
+            log.info('Copying torrent %s from %s to %s', self.torrent_id, source, dest)
+            pairs = []
+            verify_entries = []
+            for f in sorted(torrent_files, key=lambda f: f['offset']):
+                if file_storage.file_flags(f['index']) & lt.file_flags_t.flag_pad_file:
+                    verify_entries.append((None, f['size']))
+                    continue
+                src = filecopy.join_path(source, f['path'])
+                dst = filecopy.join_path(dest, f['path'])
+                if f['size']:
+                    verify_entries.append((dst, f['size']))
+                if os.path.lexists(dst):
+                    continue
+                if os.path.isfile(src):
+                    pairs.append((src, dst))
+                elif f['size']:
+                    raise FileNotFoundError(f'Missing source file: {src}')
+
+            progress.total = sum(os.stat(src).st_size for src, _ in pairs)
+            progress.total += sum(size for path, size in verify_entries if path)
+            try:
+                filecopy.copy_files(pairs, progress=progress, created=created)
+                log.info('Verifying torrent %s at %s', self.torrent_id, dest)
+                bad_piece = filecopy.verify_pieces(
+                    verify_entries,
+                    self.torrent_info.piece_length(),
+                    piece_hashes,
+                    progress,
+                )
+                if bad_piece is not None:
+                    raise OSError(
+                        f'copied data failed verification (piece {bad_piece})'
+                    )
+                if self.get_files() != torrent_files:
+                    raise OSError('files were renamed during the move')
+            except BaseException:
+                filecopy.remove_files(created)
+                raise
+            return _MovedFiles(source, [src for src, _ in pairs], created)
+
+        def switch(moved):
+            """Point libtorrent at the verified copy."""
+            try:
+                check_cancelled()
+                self._moved_files = moved
+                self.handle.move_storage(
+                    dest, flags=lt.move_flags_t.reset_save_path_unchecked
+                )
+            except (filecopy.CopyCancelled, RuntimeError):
+                self._moved_files = None
+                # Done before the next copy starts, which might share files.
+                d = threads.deferToThread(filecopy.remove_files, created)
+                failure = Failure()
+                return d.addCallback(lambda _: failure)
+            log.info('Verified torrent %s at %s', self.torrent_id, dest)
+
+        def copy():
+            check_cancelled()
+            d = self._flush_cache()
+            d.addCallback(lambda _: check_cancelled())
+            d.addCallback(lambda _: threads.deferToThread(copy_and_verify))
+            d.addCallback(switch)
+            return d
+
+        def start(is_copy):
+            check_cancelled()
+            if is_copy:
+                # Releases the lock however the copy ends.
+                return _move_lock.run(copy)
+            if not self._lt_move_storage(dest):
+                raise OSError('libtorrent refused to move storage')
+
+        def on_finished(result):
+            self.copy_progress = None
+            if not self._is_in_session():
+                log.info('Torrent %s was removed while moving', self.torrent_id)
+                return
+            if not isinstance(result, Failure):
+                self.update_state()
+                return
+            if result.check(filecopy.CopyCancelled):
+                log.info('Cancelled moving torrent %s', self.torrent_id)
+                self.update_state()
+            else:
+                message = result.getErrorMessage()
+                log.error(
+                    'Failed to move torrent %s to %s: %s',
+                    self.torrent_id,
+                    dest,
+                    message,
+                )
+                self.force_error_state(f'Failed to move download folder: {message}')
+            component.get('TorrentManager').on_move_storage_failed(self.torrent_id)
+
+        d = threads.deferToThread(needs_copy)
+        d.addCallback(start)
+        d.addBoth(on_finished)
+        d.addErrback(lambda f: log.error('Error moving storage: %s', f.getTraceback()))
+        return d
+
+    def _flush_cache(self):
+        """Have libtorrent write this torrent's data out to its files.
+
+        A torrent is finished once its pieces pass the hash check, which can be
+        before they are on disk, so its files must not be read until then.
+
+        Returns:
+            Deferred: Fires once the data is on disk. It also fires on timeout
+                as verification catches anything that is still missing.
+        """
+        d = self._cache_flushed = Deferred()
+        d.addTimeout(
+            CACHE_FLUSH_TIMEOUT,
+            reactor,
+            onTimeoutCancel=lambda *_: log.warning(
+                'Timed out flushing torrent %s to disk', self.torrent_id
+            ),
+        )
+        try:
+            self.handle.flush_cache()
+        except RuntimeError:
+            self._cache_flushed = None
+            d.errback()
+        return d
+
+    def on_cache_flushed(self):
+        """libtorrent has written this torrent's data to disk."""
+        flushed, self._cache_flushed = self._cache_flushed, None
+        if flushed and not flushed.called:
+            flushed.callback(None)
+
+    def _is_in_session(self):
+        return component.get('TorrentManager').torrents.get(self.torrent_id) is self
+
+    def cancel_copy_move(self):
+        """Abort a copy-move that has not completed, keeping the source files.
+
+        Returns:
+            _MovedFiles or None: Set if libtorrent was already told to use the
+                copy, which leaves the source files behind.
+        """
+        if self.copy_progress is not None:
+            self.copy_progress.cancel()
+            # A removed torrent will not report back that it was flushed. Done
+            # later so that a removal is complete by then.
+            reactor.callLater(0, self.on_cache_flushed)
+        moved, self._moved_files = self._moved_files, None
+        return moved
+
+    def on_storage_move_failed(self):
+        """libtorrent could not switch to the copied data, keep the source."""
+        moved, self._moved_files = self._moved_files, None
+        if moved:
+            threads.deferToThread(filecopy.remove_files, moved.created)
+
+    def _has_all_files(self, folder):
+        """Whether all data files are in folder. Blocks, so use in a thread."""
+        file_storage = self._get_file_storage()
+        for f in self.get_files():
+            if (
+                not f['size']
+                or file_storage.file_flags(f['index']) & lt.file_flags_t.flag_pad_file
+            ):
+                continue
+            try:
+                stat = os.stat(filecopy.join_path(folder, f['path']))
+            except OSError:
+                return False
+            if stat.st_size != f['size']:
+                return False
+        return True
+
+    def on_storage_moved(self):
+        """libtorrent switched to the copied data, so delete the source."""
+        moved = self._moved_files
+        if not moved or self._removing_source:
+            return None
+        self._removing_source = True
+        dest = self.options['download_location']
+
+        def remove_source(saved):
+            """Returns whether the torrent has to go back to the source."""
+            if not saved:
+                log.warning(
+                    'Keeping %s as the new location was not saved', moved.source
+                )
+                return False
+            # A rename just before the switch was applied to the source files,
+            # so the copy lacks the new name. One after it is still completing.
+            for _ in range(5):
+                if self._has_all_files(dest):
+                    log.info('Removing moved source files of %s', self.torrent_id)
+                    filecopy.remove_moved_files(moved.sources, moved.source)
+                    return False
+                time.sleep(0.5)
+            return self._has_all_files(moved.source)
+
+        def on_removed(go_back):
+            if not self._is_in_session():
+                return
+            if go_back:
+                log.error(
+                    'Torrent %s was renamed while moving, going back to %s',
+                    self.torrent_id,
+                    moved.source,
+                )
+                self.handle.move_storage(
+                    moved.source, flags=lt.move_flags_t.reset_save_path_unchecked
+                )
+                self.force_error_state(
+                    'Failed to move download folder: files were renamed during the move'
+                )
+
+        def on_finished(result):
+            self._moved_files = None
+            self._removing_source = False
+            if isinstance(result, Failure):
+                log.error('Error removing moved files: %s', result.getErrorMessage())
+
+        # Record the new location first, or a crash could leave the saved state
+        # pointing at files that are gone.
+        d = ensureDeferred(component.get('TorrentManager').save_state_now())
+        d.addCallback(lambda saved: threads.deferToThread(remove_source, saved))
+        d.addCallback(on_removed)
+        d.addBoth(on_finished)
+        return d
 
     def save_resume_data(self, flush_disk_cache=False):
         """Signals libtorrent to build resume data for this torrent.

@@ -23,6 +23,7 @@ import deluge.tests.common as common
 from deluge._libtorrent import lt
 from deluge.common import VersionSplit, utf8_encode_structure
 from deluge.conftest import BaseTestCase
+from deluge.core import filecopy
 from deluge.core.core import Core
 from deluge.core.rpcserver import RPCServer
 from deluge.core.torrent import Torrent
@@ -610,3 +611,522 @@ class TestTorrent(BaseTestCase):
         # Third diff request for ['name'] with no change must return an empty diff
         third = torrent.get_status(['name'], diff=True)
         assert third == {}
+
+
+class TestCopyMoveStorage(BaseTestCase):
+    """Moving a finished torrent to another volume by copy, verify and delete."""
+
+    def set_up(self):
+        deluge.config.Config(
+            'core.conf',
+            defaults=deluge.core.preferencesmanager.DEFAULT_PREFS,
+            config_dir=self.config_dir,
+        ).save()
+        self.rpcserver = RPCServer(listen=False)
+        self.core = Core()
+        self.core.config.config['lsd'] = False
+        self.core.config.config['new_release_check'] = False
+        self.src = os.path.join(self.config_dir, 'src')
+        self.dst = os.path.join(self.config_dir, 'dst')
+        self.content = self.make_data('data')
+        return component.start()
+
+    def make_data(self, folder):
+        content = {}
+        for name, size in (('a.bin', 300_000), ('sub/b.bin', 70_000)):
+            path = os.path.join(self.src, folder, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            content[name] = os.urandom(size)
+            with open(path, 'wb') as _file:
+                _file.write(content[name])
+        return content
+
+    def tear_down(self):
+        return component.shutdown()
+
+    async def wait_for(self, condition, timeout=15):
+        start = time.time()
+        while not condition():
+            if time.time() - start > timeout:
+                raise AssertionError('Timed out waiting for condition')
+            await deferLater(reactor, 0.1)
+
+    def other_volume(self):
+        return mock.patch.object(filecopy, 'is_same_device', return_value=False)
+
+    def exists(self, root, folder='data'):
+        return os.path.exists(os.path.join(root, folder, 'a.bin'))
+
+    async def add_seeding_torrent(self, folder='data', flags=0):
+        file_storage = lt.file_storage()
+        lt.add_files(file_storage, os.path.join(self.src, folder))
+        creator = lt.create_torrent(file_storage, 16384, flags=flags)
+        lt.set_piece_hashes(creator, self.src)
+        filedump = b64encode(lt.bencode(creator.generate()))
+        torrent_id = self.core.add_torrent_file(
+            f'{folder}.torrent', filedump, {'download_location': self.src}
+        )
+        torrent = self.core.torrentmanager.torrents[torrent_id]
+        await self.wait_for(lambda: torrent.get_lt_status().is_seeding)
+        return torrent
+
+    async def test_copy_move_verifies_then_removes_source(self):
+        torrent = await self.add_seeding_torrent()
+        with mock.patch(
+            'deluge.core.filecopy.is_same_device', return_value=False
+        ) as same_device:
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(
+                lambda: not os.path.exists(os.path.join(self.src, 'data'))
+            )
+        assert same_device.called
+        assert torrent.options['download_location'] == os.path.normpath(self.dst)
+        for name, data in self.content.items():
+            with open(os.path.join(self.dst, 'data', name), 'rb') as _file:
+                assert _file.read() == data
+        assert not os.path.exists(os.path.join(self.src, 'data'))
+        assert torrent.get_lt_status().is_seeding
+
+    async def test_copy_move_corrupt_copy_keeps_source(self):
+        torrent = await self.add_seeding_torrent()
+
+        def corrupt_copy(src, tmp, progress, block_size):
+            with open(tmp, 'wb') as _file:
+                _file.write(b'\0' * os.path.getsize(src))
+
+        with (
+            mock.patch('deluge.core.filecopy.is_same_device', return_value=False),
+            mock.patch('deluge.core.filecopy._copy_once', corrupt_copy),
+        ):
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(lambda: torrent.state == 'Error')
+
+        # Caught before libtorrent was pointed at the copy, which is removed.
+        assert torrent.options['download_location'] == self.src
+        assert not os.path.exists(os.path.join(self.dst, 'data', 'a.bin'))
+        assert 'failed verification' in torrent.get_status(['message'])['message']
+        for name, data in self.content.items():
+            with open(os.path.join(self.src, 'data', name), 'rb') as _file:
+                assert _file.read() == data
+
+    async def test_copy_move_waits_for_data_on_disk(self):
+        torrent = await self.add_seeding_torrent()
+        with (
+            self.other_volume(),
+            mock.patch.object(
+                filecopy, 'copy_files', side_effect=filecopy.copy_files
+            ) as copied,
+            mock.patch.object(Torrent, 'on_cache_flushed') as flushed,
+        ):
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(lambda: flushed.called)
+            await deferLater(reactor, 0.3)
+            assert not copied.called
+            assert torrent.state == 'Moving'
+
+            torrent._cache_flushed.callback(None)
+            await self.wait_for(lambda: not self.exists(self.src))
+        assert copied.called
+
+    async def test_remove_while_waiting_for_disk_frees_next_move(self):
+        self.make_data('data2')
+        first = await self.add_seeding_torrent('data')
+        second = await self.add_seeding_torrent('data2')
+        flush = Torrent.on_cache_flushed
+        ignored = []
+        removing = []
+
+        def ignore_first_alert(torrent):
+            if torrent is first and not removing:
+                ignored.append(torrent)
+                return
+            flush(torrent)
+
+        manager = self.core.torrentmanager
+        with (
+            mock.patch('deluge.core.filecopy.is_same_device', return_value=False),
+            mock.patch.object(Torrent, 'on_cache_flushed', ignore_first_alert),
+            mock.patch.object(
+                manager,
+                'on_move_storage_failed',
+                side_effect=manager.on_move_storage_failed,
+            ) as failed,
+        ):
+            assert first.move_storage(self.dst)
+            assert second.move_storage(self.dst)
+            await self.wait_for(lambda: ignored)
+            removing.append(first)
+            self.core.torrentmanager.remove(first.torrent_id)
+            await self.wait_for(
+                lambda: not os.path.exists(os.path.join(self.src, 'data2', 'a.bin'))
+            )
+        assert os.path.exists(os.path.join(self.src, 'data', 'a.bin'))
+        assert not failed.called
+
+    async def test_copy_move_renamed_file(self):
+        torrent = await self.add_seeding_torrent()
+        index = next(
+            f['index'] for f in torrent.get_files() if f['path'].endswith('a.bin')
+        )
+        torrent.rename_files([(index, 'data/renamed.bin')])
+        await self.wait_for(
+            lambda: 'data/renamed.bin' in [f['path'] for f in torrent.get_files()]
+        )
+        with mock.patch('deluge.core.filecopy.is_same_device', return_value=False):
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(
+                lambda: (
+                    torrent.state == 'Error'
+                    or not os.path.exists(os.path.join(self.src, 'data', 'renamed.bin'))
+                )
+            )
+        with open(os.path.join(self.dst, 'data', 'renamed.bin'), 'rb') as _file:
+            assert _file.read() == self.content['a.bin']
+        assert torrent.get_lt_status().is_seeding
+
+    async def test_copy_move_renamed_during_copy_keeps_source(self):
+        torrent = await self.add_seeding_torrent()
+        copy_files = filecopy.copy_files
+
+        def rename_during_copy(*args, **kwargs):
+            result = copy_files(*args, **kwargs)
+            before = torrent.get_files()
+            torrent.rename_files([(before[0]['index'], 'data/renamed.bin')])
+            end = time.time() + 5
+            while torrent.get_files() == before and time.time() < end:
+                time.sleep(0.05)
+            return result
+
+        with (
+            mock.patch('deluge.core.filecopy.is_same_device', return_value=False),
+            mock.patch('deluge.core.filecopy.copy_files', rename_during_copy),
+        ):
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(lambda: torrent.state == 'Error')
+        assert 'renamed' in torrent.get_status(['message'])['message']
+        assert torrent.options['download_location'] == self.src
+        assert os.path.exists(os.path.join(self.src, 'data', 'renamed.bin'))
+        assert not any(files for _, _, files in os.walk(self.dst))
+
+    async def test_torrents_left_to_libtorrent(self):
+        """Without v1 hashes, or with symlinks, libtorrent moves the data."""
+        torrent = await self.add_seeding_torrent(flags=lt.create_torrent.v2_only)
+        with (
+            self.other_volume(),
+            mock.patch.object(filecopy, 'copy_files') as copied,
+        ):
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(lambda: self.exists(self.dst))
+            await self.wait_for(
+                lambda: torrent.options['download_location'] == self.dst
+            )
+        assert not copied.called
+
+        self.make_data('data2')
+        torrent = await self.add_seeding_torrent('data2')
+        assert torrent._can_copy_move()
+        storage = mock.Mock()
+        storage.num_files.return_value = 1
+        storage.file_flags.return_value = lt.file_flags_t.flag_symlink
+        with mock.patch.object(torrent, '_get_file_storage', return_value=storage):
+            assert not torrent._can_copy_move()
+
+    async def test_same_volume_move_skips_queue(self):
+        self.make_data('data2')
+        copying = await self.add_seeding_torrent('data')
+        renaming = await self.add_seeding_torrent('data2')
+        started, release = threading.Event(), threading.Event()
+        copy_files = filecopy.copy_files
+
+        def slow_copy(*args, **kwargs):
+            started.set()
+            release.wait(10)
+            return copy_files(*args, **kwargs)
+
+        other = os.path.join(self.config_dir, 'other')
+        with (
+            mock.patch.object(
+                filecopy, 'is_same_device', lambda source, dest: dest == other
+            ),
+            mock.patch.object(filecopy, 'copy_files', slow_copy),
+        ):
+            try:
+                assert copying.move_storage(self.dst)
+                await self.wait_for(started.is_set)
+                assert renaming.move_storage(other)
+                await self.wait_for(lambda: self.exists(other, 'data2'), timeout=5)
+                assert not release.is_set()
+            finally:
+                release.set()
+            await self.wait_for(lambda: not self.exists(self.src))
+
+    async def test_remove_during_volume_check_frees_next_move(self):
+        self.make_data('data2')
+        first = await self.add_seeding_torrent('data')
+        second = await self.add_seeding_torrent('data2')
+        checking, release = threading.Event(), threading.Event()
+
+        def slow_check(source, dest):
+            if not checking.is_set():
+                checking.set()
+                release.wait(10)
+                return True
+            return False
+
+        with mock.patch.object(filecopy, 'is_same_device', slow_check):
+            assert first.move_storage(self.dst)
+            await self.wait_for(checking.is_set)
+            self.core.torrentmanager.remove(first.torrent_id)
+            release.set()
+            assert second.move_storage(self.dst)
+            await self.wait_for(lambda: not self.exists(self.src, 'data2'))
+        assert self.exists(self.src, 'data')
+        assert not deluge.core.torrent._move_lock.locked
+
+    async def test_second_move_after_libtorrent_took_over(self):
+        torrent = await self.add_seeding_torrent()
+        other = os.path.join(self.config_dir, 'other')
+        assert torrent.move_storage(self.dst)
+        await self.wait_for(lambda: torrent.copy_progress is None)
+        assert torrent.move_storage(other)
+        await self.wait_for(lambda: torrent.options['download_location'] == other)
+        assert self.exists(other)
+        assert torrent.state != 'Error'
+
+    async def test_copy_move_without_empty_source_file(self):
+        empty = os.path.join(self.src, 'data', 'empty.txt')
+        open(empty, 'wb').close()
+        torrent = await self.add_seeding_torrent()
+        os.remove(empty)
+        with self.other_volume():
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(
+                lambda: torrent.state == 'Error' or not self.exists(self.src)
+            )
+        assert torrent.state != 'Error'
+        assert self.exists(self.dst)
+
+    async def test_copy_move_long_path(self):
+        torrent = await self.add_seeding_torrent()
+        long_dst = os.path.join(self.dst, *['n' * 60] * 4)
+        os.makedirs(filecopy.join_path(long_dst, ''))
+        with self.other_volume(), mock.patch('os.path.exists', return_value=True):
+            assert torrent.move_storage(long_dst)
+        with self.other_volume():
+            await self.wait_for(
+                lambda: torrent.state == 'Error' or not self.exists(self.src)
+            )
+        assert torrent.state != 'Error'
+        with open(filecopy.join_path(long_dst, 'data/a.bin'), 'rb') as _file:
+            assert _file.read() == self.content['a.bin']
+
+    def index_of(self, torrent, name):
+        return next(f['index'] for f in torrent.get_files() if f['path'].endswith(name))
+
+    async def test_rename_before_switch_keeps_source(self):
+        torrent = await self.add_seeding_torrent()
+        index = self.index_of(torrent, 'a.bin')
+        cleared = mock.Mock(wraps=filecopy.CopyProgress().cancel)
+        is_in_session = Torrent._is_in_session
+        renamed = os.path.join(self.src, 'data', 'renamed.bin')
+
+        def rename_first(torrent_):
+            # Called between the last check of the copy and the switch.
+            if os.path.exists(os.path.join(self.dst, 'data', 'sub', 'b.bin')):
+                if not cleared.called:
+                    cleared()
+                    torrent.handle.rename_file(index, 'data/renamed.bin')
+                    end = time.time() + 5
+                    while not os.path.exists(renamed) and time.time() < end:
+                        time.sleep(0.02)
+            return is_in_session(torrent_)
+
+        with (
+            self.other_volume(),
+            mock.patch.object(Torrent, '_is_in_session', rename_first),
+        ):
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(lambda: torrent.state == 'Error')
+        await self.wait_for(lambda: torrent.options['download_location'] == self.src)
+        with open(renamed, 'rb') as _file:
+            assert _file.read() == self.content['a.bin']
+        await self.wait_for(lambda: torrent.get_lt_status().progress == 1)
+
+    async def test_rename_after_switch_completes_move(self):
+        """Such as from a script that renames finished torrents."""
+        torrent = await self.add_seeding_torrent()
+        index = self.index_of(torrent, 'a.bin')
+        save_state_now = self.core.torrentmanager.save_state_now
+
+        async def rename_then_save():
+            torrent.rename_files([(index, 'data/renamed.bin')])
+            return await save_state_now()
+
+        with (
+            self.other_volume(),
+            mock.patch.object(
+                self.core.torrentmanager, 'save_state_now', rename_then_save
+            ),
+        ):
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(
+                lambda: torrent.state == 'Error' or not self.exists(self.src)
+            )
+        assert torrent.state != 'Error'
+        with open(os.path.join(self.dst, 'data', 'renamed.bin'), 'rb') as _file:
+            assert _file.read() == self.content['a.bin']
+
+    async def test_saves_new_location_after_running_save(self):
+        torrent = await self.add_seeding_torrent()
+        manager = self.core.torrentmanager
+        create_state = manager.create_state
+        saving, release = threading.Event(), threading.Event()
+        saved = []
+
+        def slow_first_save():
+            state = create_state()
+            saved.append((state.torrents[0].save_path, self.exists(self.src)))
+            if not saving.is_set():
+                saving.set()
+                release.wait(10)
+            return state
+
+        with (
+            self.other_volume(),
+            mock.patch.object(manager, 'create_state', slow_first_save),
+        ):
+            await self.wait_for(lambda: not manager.is_saving_state)
+            manager.save_state()
+            await self.wait_for(saving.is_set)
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(
+                lambda: torrent.options['download_location'] == self.dst
+            )
+            await deferLater(reactor, 0.3)
+            assert self.exists(self.src)
+            release.set()
+            await self.wait_for(lambda: not self.exists(self.src))
+        assert saved[0][0] == self.src
+        assert (self.dst, True) in saved
+
+    async def test_keeps_source_if_state_not_saved(self):
+        torrent = await self.add_seeding_torrent()
+        with (
+            self.other_volume(),
+            mock.patch('deluge.core.torrentmanager.pickle.dump', side_effect=OSError),
+        ):
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(
+                lambda: torrent.options['download_location'] == self.dst
+            )
+            await self.wait_for(lambda: not torrent._moved_files)
+        assert self.exists(self.src)
+        assert self.exists(self.dst)
+
+    async def test_no_second_move_until_source_removed(self):
+        torrent = await self.add_seeding_torrent()
+        release = threading.Event()
+        remove = filecopy.remove_moved_files
+
+        def slow_remove(*args):
+            release.wait(10)
+            remove(*args)
+
+        with (
+            self.other_volume(),
+            mock.patch.object(filecopy, 'remove_moved_files', slow_remove),
+        ):
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(
+                lambda: torrent.options['download_location'] == self.dst
+            )
+            assert not torrent.move_storage(self.src)
+            release.set()
+            await self.wait_for(lambda: not torrent._moved_files)
+            assert torrent.move_storage(self.src)
+            await self.wait_for(lambda: not self.exists(self.dst))
+        assert self.exists(self.src)
+
+    async def test_can_copy_move_without_info_hashes(self):
+        """As in some libtorrent 1.2 releases."""
+        torrent = await self.add_seeding_torrent()
+        torrent.torrent_info = mock.Mock(spec=['layout'], wraps=torrent.torrent_info)
+        with mock.patch.object(
+            torrent, '_get_file_storage', return_value=mock.Mock(num_files=lambda: 0)
+        ):
+            assert torrent._can_copy_move()
+
+    async def test_saves_state_before_deleting_source(self):
+        torrent = await self.add_seeding_torrent()
+        saved = []
+        create_state = self.core.torrentmanager.create_state
+
+        def record_state():
+            state = create_state()
+            saved.append((state.torrents[0].save_path, self.exists(self.src)))
+            return state
+
+        with (
+            self.other_volume(),
+            mock.patch.object(self.core.torrentmanager, 'create_state', record_state),
+        ):
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(lambda: not self.exists(self.src))
+        assert (self.dst, True) in saved
+
+    async def test_remove_with_data_after_switch(self):
+        torrent = await self.add_seeding_torrent()
+        with (
+            self.other_volume(),
+            mock.patch.object(Torrent, 'on_storage_moved') as moved,
+        ):
+            assert torrent.move_storage(self.dst)
+            await self.wait_for(lambda: moved.called)
+            self.core.torrentmanager.remove(torrent.torrent_id, remove_data=True)
+            await self.wait_for(
+                lambda: (
+                    not os.path.exists(os.path.join(self.src, 'data'))
+                    and not self.exists(self.dst)
+                )
+            )
+
+    async def test_copy_moves_do_not_overlap(self):
+        self.make_data('data2')
+        first = await self.add_seeding_torrent('data')
+        second = await self.add_seeding_torrent('data2')
+        events = []
+        copy_files = filecopy.copy_files
+        verify_pieces = filecopy.verify_pieces
+
+        def name_of(path):
+            return 'data2' if 'data2' in path else 'data'
+
+        def record_copy(pairs, **kwargs):
+            events.append(('copy', name_of(pairs[0][1])))
+            time.sleep(0.2)
+            return copy_files(pairs, **kwargs)
+
+        def record_verify(entries, *args, **kwargs):
+            events.append(('verify-start', name_of(entries[0][0])))
+            time.sleep(0.2)
+            result = verify_pieces(entries, *args, **kwargs)
+            events.append(('verify-end', name_of(entries[0][0])))
+            return result
+
+        with (
+            mock.patch('deluge.core.filecopy.is_same_device', return_value=False),
+            mock.patch('deluge.core.filecopy.copy_files', record_copy),
+            mock.patch('deluge.core.filecopy.verify_pieces', record_verify),
+        ):
+            assert first.move_storage(self.dst)
+            assert second.move_storage(self.dst)
+            await self.wait_for(lambda: len(events) == 6)
+
+        # Either can be first, as both check for another volume before queueing.
+        order = [events[0][1], events[3][1]]
+        assert sorted(order) == ['data', 'data2']
+        assert events == [
+            (event, name)
+            for name in order
+            for event in ('copy', 'verify-start', 'verify-end')
+        ]
