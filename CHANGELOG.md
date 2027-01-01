@@ -47,6 +47,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix client status cache desync and multi-client session race in status diffs. (#4020)
 - Fix error when looking up IPv6 peers with an IPv4-only GeoIP database and remove noisy tracebacks when a torrent is removed during status polling. (#506)
 - Fix skipped files being downloaded when first and last pieces are prioritized. (#4043)
+- Fix daemon stalls on tracker replies by deferring scrape checks to the next state update. (#538)
 - Fix slow startup time (especially in Console UI) caused by `inspect.stack()` in `overrides()`. (#511)
 - Fix daemon stalls when viewing Peers/Files tabs or moving torrents by fetching slow status keys off the reactor thread. (#537)
 
