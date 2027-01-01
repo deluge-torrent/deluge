@@ -272,7 +272,7 @@ class MainWindow(component.Component):
     def load_window_state(self):
         if (
             self.config['window_x_pos'] == -32000
-            or self.config['window_x_pos'] == -32000
+            or self.config['window_y_pos'] == -32000
         ):
             self.config['window_x_pos'] = self.config['window_y_pos'] = 0
 

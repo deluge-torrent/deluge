@@ -204,7 +204,7 @@ class Command(BaseCommand):
         if options.state:
             options.state = options.state.capitalize()
             if options.state in STATES:
-                status_dict.state = options.state
+                status_dict['state'] = options.state
             else:
                 self.console.write('Invalid state: %s' % options.state)
                 self.console.write('Possible values are: %s.' % (', '.join(STATES)))
