@@ -47,6 +47,18 @@ class TestBencode:
         with pytest.raises(bencode.BTFailure):
             bencode.bdecode(b'd+3:abci1ee')
 
+    def test_bdecode_truncated_string(self):
+        with pytest.raises(bencode.BTFailure):
+            bencode.bdecode(b'5:ab')
+        with pytest.raises(bencode.BTFailure):
+            bencode.bdecode(b'l5:abe')
+
+    def test_bdecode_trailing_data(self):
+        with pytest.raises(bencode.BTFailure):
+            bencode.bdecode(b'i1eXYZ')
+        with pytest.raises(bencode.BTFailure):
+            bencode.bdecode(b'd3:foo3:bareXYZ')
+
     def test_bencode_recursion_decode(self):
         nesting_level = 200
         data = b'l' * nesting_level + b'i1e' + b'e' * nesting_level
