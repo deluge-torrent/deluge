@@ -567,6 +567,12 @@ class TestCore(BaseTestCase):
         assert self.core.set_config({key: value}) == {}
         assert self.core.get_config_value(key) == value
 
+    @pytest_twisted.inlineCallbacks
+    def test_set_config_prefer_seeds(self):
+        self.core.set_config({'auto_manage_prefer_seeds': True})
+        yield task.deferLater(reactor, 0.1)
+        assert self.core.session.get_settings()['auto_manage_prefer_seeds'] is True
+
     def test__create_peer_id(self):
         assert self.core._create_peer_id('2.0.0') == '-DE200s-'
         assert self.core._create_peer_id('2.0.0.dev15') == '-DE200D-'
