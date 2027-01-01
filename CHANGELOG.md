@@ -17,6 +17,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Restrict daemon plugin upload, scan, enable, and disable RPCs to administrator accounts. (#524)
 - Require login for Web UI file uploads. (#525)
 - Bound compressed daemon RPC message expansion to prevent memory exhaustion. (#526)
+- Require login to subscribe to daemon events. An unauthenticated client could stop events and break adding or removing torrents.
 - Fix cross-site scripting (XSS) in Web UI Status tab. (#4024)
 - Fix infinite loop on negative string lengths and enforce a maximum nesting depth in bencode. (#499)
 - Fix plain-text passwords from older auth file entries being written to the daemon log. (#522)

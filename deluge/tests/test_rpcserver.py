@@ -7,16 +7,19 @@
 #
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 import deluge.component as component
 import deluge.error
-from deluge.common import get_localhost_auth
+from deluge.common import AUTH_LEVEL_READONLY, get_localhost_auth
 from deluge.conftest import BaseTestCase
 from deluge.core import rpcserver
 from deluge.core.authmanager import AuthManager
+from deluge.core.eventmanager import EventManager
 from deluge.core.rpcserver import DelugeRPCProtocol, RPCServer
+from deluge.event import SessionPausedEvent
 from deluge.log import setup_logger
 
 setup_logger('none')
@@ -65,6 +68,58 @@ class TestRPCServer(BaseTestCase):
         assert msg[0] == rpcserver.RPC_EVENT, str(msg)
         assert msg[1] == 'TorrentFolderRenamedEvent', str(msg)
         assert msg[2] == data, str(msg)
+
+    def test_set_event_interest_before_login(self):
+        del self.factory.interested_events[self.session_id]
+        self.protocol.connectionMade()
+
+        self.protocol.dispatch(
+            self.request_id, 'daemon.set_event_interest', [['SessionPausedEvent']], {}
+        )
+        msg = self.protocol.messages.pop()
+        assert msg[:3] == (rpcserver.RPC_ERROR, self.request_id, 'NotAuthorizedError')
+        assert self.session_id not in self.factory.interested_events
+
+    def test_set_event_interest_readonly(self):
+        del self.factory.interested_events[self.session_id]
+        self.factory.authorized_sessions[self.session_id] = self.protocol.AuthLevel(
+            AUTH_LEVEL_READONLY, 'test'
+        )
+
+        self.protocol.dispatch(
+            self.request_id, 'daemon.set_event_interest', [['SessionPausedEvent']], {}
+        )
+        msg = self.protocol.messages.pop()
+        assert msg == (rpcserver.RPC_RESPONSE, self.request_id, True)
+        assert self.factory.interested_events[self.session_id] == ['SessionPausedEvent']
+
+    @pytest.mark.parametrize(
+        'failing_protocols',
+        [
+            pytest.param({}, id='no-protocol'),
+            pytest.param(
+                {'failing': Mock(sendData=Mock(side_effect=RuntimeError))},
+                id='send-fails',
+            ),
+        ],
+    )
+    def test_emit_event_continues_after_failing_session(self, failing_protocols):
+        working = Mock()
+        self.factory.session_protocols = {**failing_protocols, 'working': working}
+        self.factory.interested_events = {
+            'failing': ['SessionPausedEvent'],
+            'working': ['SessionPausedEvent'],
+        }
+        event_manager = EventManager()
+        handler = Mock()
+        event_manager.register_event_handler('SessionPausedEvent', handler)
+
+        event_manager.emit(SessionPausedEvent())
+
+        working.sendData.assert_called_once_with(
+            (rpcserver.RPC_EVENT, 'SessionPausedEvent', [])
+        )
+        handler.assert_called_once_with()
 
     def test_invalid_client_login(self):
         self.protocol.dispatch(self.request_id, 'daemon.login', [1], {})
