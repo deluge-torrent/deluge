@@ -74,6 +74,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix chained commands not finding a just-added torrent.
 - Fix preferences checking interfaces on the local machine instead of the daemon's. (#3540)
 - Fix `config --set` reporting success for an invalid interface. (#3540)
+- Fix `info --state` crashing. (#4042)
 
 ### Plugins
 
