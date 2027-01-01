@@ -299,6 +299,12 @@ class Torrent:
             self.set_prioritize_first_last_pieces(True)
         self.write_torrentfile()
 
+    def on_file_priorities_updated(self):
+        """Process the file prio alert for this torrent"""
+        # Libtorrent has just reset the piece priorities to those of the files.
+        if self.options['prioritize_first_last_pieces']:
+            self.set_prioritize_first_last_pieces(True)
+
     # --- Options methods ---
     def set_options(self, options):
         """Set the torrent options.
@@ -407,7 +413,7 @@ class Torrent:
             return
 
         # A list of priorities for each piece in the torrent
-        priorities = self.handle.get_piece_priorities()
+        priorities = self._get_file_piece_priorities()
 
         def get_file_piece(idx, byte_offset):
             return self.torrent_info.map_file(idx, byte_offset, 0).piece
@@ -433,6 +439,31 @@ class Torrent:
 
         # Setting the priorites for all the pieces of this torrent
         self.handle.prioritize_pieces(priorities)
+
+    def _get_file_piece_priorities(self):
+        """Return the priority of each piece, based on the file priorities.
+
+        The piece priorities from libtorrent can be out of date as it updates them
+        asynchronously after the file priorities are set.
+        """
+        files = self._get_file_storage()
+        file_priorities = self.options['file_priorities']
+        if len(file_priorities) != files.num_files():
+            file_priorities = self.handle.get_file_priorities()
+
+        priorities = [0] * self.torrent_info.num_pieces()
+        for idx, priority in enumerate(file_priorities):
+            file_size = files.file_size(idx)
+            is_pad_file = files.file_flags(idx) & lt.file_flags_t.flag_pad_file
+            if not file_size or is_pad_file:
+                continue
+
+            first_piece = self.torrent_info.map_file(idx, 0, 0).piece
+            last_piece = self.torrent_info.map_file(idx, file_size - 1, 0).piece
+            for piece in range(first_piece, last_piece + 1):
+                # A piece shared by several files has the highest priority of them
+                priorities[piece] = max(priorities[piece], priority)
+        return priorities
 
     def set_sequential_download(self, sequential):
         """Sets whether to download the pieces of the torrent in order.

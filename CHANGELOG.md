@@ -45,6 +45,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix daemon crash (SIGSEGV) in alert polling by replacing the alert-poller thread with `set_alert_fd`. (#4023)
 - Fix client status cache desync and multi-client session race in status diffs. (#4020)
 - Fix error when looking up IPv6 peers with an IPv4-only GeoIP database and remove noisy tracebacks when a torrent is removed during status polling. (#506)
+- Fix skipped files being downloaded when first and last pieces are prioritized. (#4043)
 - Fix slow startup time (especially in Console UI) caused by `inspect.stack()` in `overrides()`. (#511)
 
 ### GTK UI

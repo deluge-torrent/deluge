@@ -196,6 +196,57 @@ class TestTorrent(BaseTestCase):
 
         # self.print_priority_list(priorities)
 
+    def wait_for_file_prio_alert(self):
+        prios_set = defer.Deferred()
+        prios_set.addTimeout(1.5, reactor)
+        component.get('AlertManager').register_handler(
+            'file_prio_alert', lambda a: prios_set.called or prios_set.callback(True)
+        )
+        return prios_set
+
+    @pytest.mark.skipif(
+        not hasattr(lt, 'file_prio_alert'),
+        reason='libtorrent before 2.0.3 has no file_prio_alert',
+    )
+    async def test_set_file_priorities_with_prioritize_first_last_pieces(self):
+        prios_set = self.wait_for_file_prio_alert()
+        atp = self.get_torrent_atp('dir_with_6_files.torrent')
+        handle = self.session.add_torrent(atp)
+        options = {
+            # Only the third file is wanted, which is in pieces 0 to 51.
+            'file_priorities': [0, 0, 4, 0, 0, 0, 0],
+            'prioritize_first_last_pieces': True,
+        }
+        torrent = Torrent(handle, options)
+        self.core.torrentmanager.torrents[torrent.torrent_id] = torrent
+
+        # The piece priorities are reset by lt when the file priorities are set.
+        await prios_set
+        expected = [7] * 2 + [4] * 48 + [7] * 2 + [0] * 411
+        assert handle.get_piece_priorities() == expected
+
+    @pytest.mark.skipif(
+        not hasattr(lt, 'file_prio_alert'),
+        reason='libtorrent before 2.0.3 has no file_prio_alert',
+    )
+    async def test_set_prioritize_first_last_pieces_ignores_old_priorities(self):
+        file_priorities = [0, 0, 4, 0, 0, 0, 0]
+        prios_set = self.wait_for_file_prio_alert()
+        atp = self.get_torrent_atp('dir_with_6_files.torrent')
+        handle = self.session.add_torrent(atp)
+        handle.prioritize_files(file_priorities)
+        await prios_set
+        # As left in the resume data when the skipped files were not respected.
+        handle.prioritize_pieces([4] * 463)
+
+        options = {
+            'file_priorities': file_priorities,
+            'prioritize_first_last_pieces': True,
+        }
+        self.torrent = Torrent(handle, options)
+        expected = [7] * 2 + [4] * 48 + [7] * 2 + [0] * 411
+        assert handle.get_piece_priorities() == expected
+
     def test_torrent_error_data_missing(self):
         if VersionSplit(lt.__version__) > VersionSplit('2.0.7.0'):
             pytest.xfail('Test not working as expected after lt 2.0.7')
