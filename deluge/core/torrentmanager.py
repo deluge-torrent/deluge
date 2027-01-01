@@ -219,6 +219,7 @@ class TorrentManager(component.Component):
             'file_renamed',
             'file_error',
             'file_completed',
+            'file_prio',
             'storage_moved',
             'storage_moved_failed',
             'state_update',
@@ -1672,6 +1673,14 @@ class TorrentManager(component.Component):
             component.get('EventManager').emit(
                 TorrentFileCompletedEvent(torrent_id, alert.index)
             )
+
+    def on_alert_file_prio(self, alert):
+        """Alert handler for libtorrent file_prio_alert"""
+        try:
+            torrent = self.torrents[str(alert.handle.info_hash())]
+        except (RuntimeError, KeyError):
+            return
+        torrent.on_file_priorities_updated()
 
     def on_alert_state_update(self, alert):
         """Alert handler for libtorrent state_update_alert
