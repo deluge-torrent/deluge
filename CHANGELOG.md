@@ -57,6 +57,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix UI freeze on Wayland when opening the path chooser completion or stored paths popups. (#531)
 - Fix thin client checking interfaces on the local machine instead of the daemon's. (#3540)
 - Fix UI translations not loading on Windows and macOS. (#530)
+- Fix main window restoring off-screen when saved y-position is -32000. (#4041)
 
 ### Web UI
 
@@ -65,6 +66,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix daemon connections leaking on reconnect, which could stall the daemon. (#534)
 - Fix no error being shown for an invalid interface in preferences. (#3540)
 - Fix preferences unsupported by an older daemon. They are now disabled.
+- Fix blank torrent rows when scrolling on high-DPI displays or zoomed browsers. (#4037)
 
 ### Console UI
 
@@ -74,6 +76,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix chained commands not finding a just-added torrent.
 - Fix preferences checking interfaces on the local machine instead of the daemon's. (#3540)
 - Fix `config --set` reporting success for an invalid interface. (#3540)
+- Fix `info --state` crashing. (#4042)
 
 ### Plugins
 
