@@ -175,6 +175,28 @@ class TestWebAPI(WebServerTestBase):
         }
 
     @pytest_twisted.inlineCallbacks
+    def test_get_torrent_files_folder(self):
+        torrent = {
+            'files': [
+                {'index': 0, 'path': 'folder/a', 'size': 100, 'offset': 0},
+                {'index': 1, 'path': 'folder/b', 'size': 300, 'offset': 100},
+            ],
+            'file_progress': [1.0, 0.0],
+            'file_priorities': [4, 0],
+        }
+        d = defer.Deferred()
+        self.deluge_web.web_api._on_got_files(torrent, d)
+        folder = (yield d)['contents']['folder']
+        del folder['contents']
+        assert folder == {
+            'type': 'dir',
+            'size': 400,
+            'priority': 9,
+            'progress': 0.25,
+            'path': 'folder',
+        }
+
+    @pytest_twisted.inlineCallbacks
     def test_download_torrent_from_url(self):
         filename = 'ubuntu-9.04-desktop-i386.iso.torrent'
         self.deluge_web.top_level.putChild(
