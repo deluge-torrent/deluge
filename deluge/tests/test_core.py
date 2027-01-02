@@ -645,3 +645,32 @@ class TestCore(BaseTestCase):
             assert f.read() == filecontent
 
         lt.torrent_info(filecontent)
+
+    def test_get_filter_tree_with_text_fields(self):
+        tree = self.core.get_filter_tree_with_text_fields()
+        assert tree['name'] is None
+        assert tree['keyword'] is None
+        assert 'state' in tree
+
+        # The plain filter tree, used by GTK and console, is unchanged.
+        plain = self.core.get_filter_tree()
+        assert 'name' not in plain
+        assert 'keyword' not in plain
+
+    def test_get_filter_tree_with_text_fields_hide_cat(self):
+        tree = self.core.get_filter_tree_with_text_fields(hide_cat=['name'])
+        assert 'name' not in tree
+        assert tree['keyword'] is None
+
+    def test_filter_torrent_ids_text_fields(self):
+        jar_id = self.add_torrent('test.torrent', paused=True)
+        file_id = self.add_torrent('test_torrent.file.torrent', paused=True)
+        filter_torrent_ids = self.core.filtermanager.filter_torrent_ids
+
+        assert filter_torrent_ids({'name': 'AZCVS'}) == [jar_id]
+        assert filter_torrent_ids({'name': 'AZCVS::match'}) == []
+        assert filter_torrent_ids({'keyword': 'torrent.file'}) == [file_id]
+        assert sorted(filter_torrent_ids({'name': 't'})) == sorted([jar_id, file_id])
+        # Text filters combine with the other filters.
+        assert filter_torrent_ids({'name': 'azcvs', 'id': [jar_id]}) == [jar_id]
+        assert filter_torrent_ids({'name': 'azcvs', 'id': [file_id]}) == []
