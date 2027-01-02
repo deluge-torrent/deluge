@@ -1014,7 +1014,7 @@ class TorrentManager(component.Component):
         # Create the state for each Torrent and append to the list
         for torrent in self.torrents.values():
             if self.session.is_paused():
-                paused = torrent.handle.is_paused()
+                paused = bool(torrent.handle.flags() & lt.torrent_flags.paused)
             elif torrent.forced_error:
                 paused = torrent.forced_error.was_paused
             elif torrent.state == 'Paused':
@@ -1569,8 +1569,9 @@ class TorrentManager(component.Component):
         )
         # libtorrent 1.2 added endpoint struct to each tracker. to prevent false updates
         # we will need to verify that at least one endpoint to the errored tracker is working
+        alert_url = decode_bytes(alert.tracker_url())
         for tracker in torrent.handle.trackers():
-            if tracker['url'] == alert.url:
+            if tracker['url'] == alert_url:
                 if any(
                     endpoint['last_error']['value'] == 0
                     for endpoint in tracker['endpoints']
@@ -1740,7 +1741,7 @@ class TorrentManager(component.Component):
         except KeyError:
             pass
         else:
-            torrent_info = alert.handle.get_torrent_info()
+            torrent_info = alert.handle.torrent_file()
             return d.callback(torrent_info)
 
     def on_alert_file_error(self, alert):

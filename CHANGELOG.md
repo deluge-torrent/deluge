@@ -9,6 +9,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 ### Breaking changes
 
 - Remove support for Python 3.9 and older (requires Python >= 3.10).
+- Remove support for libtorrent older than 1.2.19 (requires libtorrent >= 1.2.19).
 - Remove 32-bit Windows installers.
 - Remove console `rm -c`, which clashed with `--config`. Use `rm -y`. (#299)
 
@@ -50,6 +51,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix daemon stalls on tracker replies by deferring scrape checks to the next state update. (#538)
 - Fix slow startup time (especially in Console UI) caused by `inspect.stack()` in `overrides()`. (#511)
 - Fix daemon stalls when viewing Peers/Files tabs or moving torrents by fetching slow status keys off the reactor thread. (#537)
+- Fix compatibility with libtorrent builds that exclude deprecated APIs (e.g. libtorrent 2.1.3).
 - Fix daemon stalls under heavy load with many torrents by keeping synchronous libtorrent status and resume-data calls off the reactor thread. (#515)
 
 ### GTK UI

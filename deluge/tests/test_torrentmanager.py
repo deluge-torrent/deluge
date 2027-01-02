@@ -78,7 +78,7 @@ class TestTorrentmanager(BaseTestCase):
         mock_alert.handle.info_hash = mock.MagicMock(
             return_value='ab570cdd5a17ea1b61e970bb72047de141bce173'
         )
-        mock_alert.handle.get_torrent_info = mock.MagicMock(return_value=t_info)
+        mock_alert.handle.torrent_file = mock.MagicMock(return_value=t_info)
 
         magnet = 'magnet:?xt=urn:btih:ab570cdd5a17ea1b61e970bb72047de141bce173'
         d = self.tm.prefetch_metadata(magnet, 30)
