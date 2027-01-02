@@ -65,6 +65,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Web UI
 
+- Add name and keyword search to the sidebar. (#507)
 - Change polling to send only changed torrent fields per browser tab, reducing bandwidth. (#539)
 - Change date formatting to use the browser's system locale. (#480)
 - Fix daemon connections leaking on reconnect, which could stall the daemon. (#534)
