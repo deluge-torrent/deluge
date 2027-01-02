@@ -516,5 +516,5 @@ class PreferencesManager(component.Component):
         if LT_PRE_2:
             self.core.apply_session_setting('cache_expiry', value)
 
-    def _on_auto_manage_prefer_seeds(self, key, value):
+    def _on_set_auto_manage_prefer_seeds(self, key, value):
         self.core.apply_session_setting('auto_manage_prefer_seeds', value)
