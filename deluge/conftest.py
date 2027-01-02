@@ -4,6 +4,7 @@
 # See LICENSE for more details.
 #
 import asyncio
+import inspect
 import socket
 import tempfile
 import warnings
@@ -250,6 +251,6 @@ def pytest_collection_modifyitems(session, config, items) -> None:
         if hasattr(function, '__func__'):
             # methods need to be unwrapped.
             function = function.__func__
-        if asyncio.iscoroutinefunction(function):
+        if inspect.iscoroutinefunction(function):
             # This is how pytest_twisted marks ensureDeferred tests
             setattr(function, '_pytest_twisted_mark', 'async_test')

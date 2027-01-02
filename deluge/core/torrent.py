@@ -13,6 +13,7 @@ Attributes:
 
 """
 
+import datetime
 import logging
 import os
 import socket
@@ -55,6 +56,23 @@ LT_TORRENT_STATE_MAP = {
     'allocating': 'Allocating',
     'checking_resume_data': 'Checking',
 }
+
+
+def _status_duration(status, duration_attr, time_attr):
+    duration = getattr(status, duration_attr, None)
+    if duration is not None:
+        return int(duration.total_seconds())
+    return getattr(status, time_attr)
+
+
+def _status_time_since(status, last_attr, time_since_attr):
+    if hasattr(status, last_attr):
+        last_time = getattr(status, last_attr)
+        if last_time is None:
+            return -1
+        now = datetime.datetime.now(last_time.tzinfo)
+        return int((now - last_time).total_seconds())
+    return getattr(status, time_since_attr)
 
 
 def sanitize_filepath(filepath, folder=False):
@@ -306,7 +324,7 @@ class Torrent:
     def on_metadata_received(self):
         """Process the metadata received alert for this torrent"""
         self.has_metadata = True
-        self.torrent_info = self.handle.get_torrent_info()
+        self.torrent_info = self.handle.torrent_file()
         if self.options['prioritize_first_last_pieces']:
             self.set_prioritize_first_last_pieces(True)
         self.write_torrentfile()
@@ -496,7 +514,11 @@ class Torrent:
             auto_managed (bool): Enable auto managed.
         """
         self.options['auto_managed'] = auto_managed
-        if not (self.status.paused and not self.status.auto_managed):
+        status_flags = self.status.flags
+        if not (
+            (status_flags & lt.torrent_flags.paused)
+            and not (status_flags & lt.torrent_flags.auto_managed)
+        ):
             self._set_handle_flags(
                 flag=lt.torrent_flags.auto_managed,
                 set_flag=auto_managed,
@@ -713,9 +735,13 @@ class Torrent:
             self.set_status_message(decode_bytes(status_error))
         elif status.moving_storage:
             self.state = 'Moving'
-        elif not session_paused and status.paused and status.auto_managed:
+        elif (
+            not session_paused
+            and (status.flags & lt.torrent_flags.paused)
+            and (status.flags & lt.torrent_flags.auto_managed)
+        ):
             self.state = 'Queued'
-        elif session_paused or status.paused:
+        elif session_paused or (status.flags & lt.torrent_flags.paused):
             self.state = 'Paused'
         else:
             self.state = LT_TORRENT_STATE_MAP.get(str(status.state), str(status.state))
@@ -767,8 +793,9 @@ class Torrent:
             flag=lt.torrent_flags.auto_managed,
             set_flag=False,
         )
-        self.forced_error = TorrentError(message, status.paused, restart_to_resume)
-        if not status.paused:
+        status_paused = bool(status.flags & lt.torrent_flags.paused)
+        self.forced_error = TorrentError(message, status_paused, restart_to_resume)
+        if not status_paused:
             self.handle.pause()
         self.update_state()
 
@@ -1088,7 +1115,10 @@ class Torrent:
 
     def get_time_since_transfer(self):
         """The time since either upload/download from peers"""
-        time_since = (self.status.time_since_download, self.status.time_since_upload)
+        time_since = (
+            _status_time_since(self.status, 'last_download', 'time_since_download'),
+            _status_time_since(self.status, 'last_upload', 'time_since_upload'),
+        )
         try:
             return min(x for x in time_since if x != -1)
         except ValueError:
@@ -1259,9 +1289,15 @@ class Torrent:
     def _create_status_funcs(self):
         """Creates the functions for getting torrent status"""
         self.status_funcs = {
-            'active_time': lambda: self.status.active_time,
-            'seeding_time': lambda: self.status.seeding_time,
-            'finished_time': lambda: self.status.finished_time,
+            'active_time': lambda: _status_duration(
+                self.status, 'active_duration', 'active_time'
+            ),
+            'seeding_time': lambda: _status_duration(
+                self.status, 'seeding_duration', 'seeding_time'
+            ),
+            'finished_time': lambda: _status_duration(
+                self.status, 'finished_duration', 'finished_time'
+            ),
             'all_time_download': lambda: self.status.all_time_download,
             'storage_mode': lambda: self.status.storage_mode.name.split('_')[
                 2
@@ -1290,7 +1326,7 @@ class Torrent:
             'num_peers': lambda: self.status.num_peers - self.status.num_seeds,
             'num_seeds': lambda: self.status.num_seeds,
             'owner': lambda: self.options['owner'],
-            'paused': lambda: self.status.paused,
+            'paused': lambda: bool(self.status.flags & lt.torrent_flags.paused),
             'prioritize_first_last': lambda: self.options[
                 'prioritize_first_last_pieces'
             ],
@@ -1363,10 +1399,16 @@ class Torrent:
             'last_seen_complete': lambda: self.status.last_seen_complete,
             'name': self.get_name,
             'pieces': self._get_pieces_info,
-            'seed_mode': lambda: self.status.seed_mode,
-            'super_seeding': lambda: self.status.super_seeding,
-            'time_since_download': lambda: self.status.time_since_download,
-            'time_since_upload': lambda: self.status.time_since_upload,
+            'seed_mode': lambda: bool(self.status.flags & lt.torrent_flags.seed_mode),
+            'super_seeding': lambda: bool(
+                self.status.flags & lt.torrent_flags.super_seeding
+            ),
+            'time_since_download': lambda: _status_time_since(
+                self.status, 'last_download', 'time_since_download'
+            ),
+            'time_since_upload': lambda: _status_time_since(
+                self.status, 'last_upload', 'time_since_upload'
+            ),
             'time_since_transfer': self.get_time_since_transfer,
         }
 
@@ -1384,7 +1426,7 @@ class Torrent:
         )
         if self.state == 'Error':
             log.debug('Unable to pause torrent while in Error state')
-        elif self.status.paused:
+        elif self.status.flags & lt.torrent_flags.paused:
             # This torrent was probably paused due to being auto managed by lt
             # Since we turned auto_managed off, we should update the state which should
             # show it as 'Paused'.  We need to emit a torrent_paused signal because
@@ -1401,7 +1443,9 @@ class Torrent:
 
     def resume(self):
         """Resumes this torrent."""
-        if self.status.paused and self.status.auto_managed:
+        if (self.status.flags & lt.torrent_flags.paused) and (
+            self.status.flags & lt.torrent_flags.auto_managed
+        ):
             log.debug('Resume not possible for auto-managed torrent!')
         elif self.forced_error and self.forced_error.was_paused:
             log.debug(
@@ -1641,7 +1685,9 @@ class Torrent:
             self.forcing_recheck_paused = self.forced_error.was_paused
             self.clear_forced_error_state(update_state=False)
         else:
-            self.forcing_recheck_paused = self.status.paused
+            self.forcing_recheck_paused = bool(
+                self.status.flags & lt.torrent_flags.paused
+            )
 
         try:
             self.handle.force_recheck()
