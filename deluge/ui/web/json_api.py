@@ -636,6 +636,8 @@ class WebApi(JSONComponent):
         d1.addCallback(got_torrents)
 
         d2 = client.core.get_filter_tree_with_text_fields()
+        # Older daemons lack this method: show the sidebar without text filters.
+        d2.addErrback(lambda failure: client.core.get_filter_tree())
         d2.addCallback(got_filters)
 
         d3 = client.core.get_session_status(
