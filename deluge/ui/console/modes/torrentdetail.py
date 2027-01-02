@@ -286,7 +286,7 @@ class TorrentDetail(BaseMode, PopupsHandler):
         for f in fs:
             if f[3]:  # dir, has some children
                 bd = self.__fill_progress(f[3], progs)
-                f[5] = format_progress(bd // f[2] * 100)
+                f[5] = format_progress(bd / f[2] * 100 if f[2] else 100)
             else:  # file, update own prog and add to total
                 bd = f[2] * progs[f[1]]
                 f[5] = format_progress(progs[f[1]] * 100)
@@ -297,11 +297,11 @@ class TorrentDetail(BaseMode, PopupsHandler):
         for f in fs:
             if f[3]:  # dir, so fill in children and compute our prio
                 self.__fill_prio(f[3])
-                child_prios = [e[6] for e in f[3]]
+                child_prios = {e[6] for e in f[3]}
                 if len(child_prios) > 1:
                     f[6] = -2  # mixed
                 else:
-                    f[6] = child_prios.pop(0)
+                    f[6] = child_prios.pop()
 
     def __update_columns(self):
         self.column_widths = [-1, 15, 15, 20]

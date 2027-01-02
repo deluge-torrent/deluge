@@ -77,6 +77,8 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Add `rm -y` as the short form of `--confirm`.
 - Add `-f`/`--onlyfiles` option to `info` command to list full file paths. (#449)
 - Fix `pause *` and `resume *` never returning. (#513)
+- Fix folders always showing `[Mixed]` priority and 0% progress until complete in torrent details.
+- Fix torrent details staying blank if a folder contains only empty files.
 - Fix chained commands not finding a just-added torrent.
 - Fix preferences checking interfaces on the local machine instead of the daemon's. (#3540)
 - Fix `config --set` reporting success for an invalid interface. (#3540)
