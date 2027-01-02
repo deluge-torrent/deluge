@@ -21,6 +21,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix cross-site scripting (XSS) in Web UI Status tab. (#4024)
 - Fix infinite loop on negative string lengths and enforce a maximum nesting depth in bencode. (#499)
 - Fix plain-text passwords from older auth file entries being written to the daemon log. (#522)
+- Fix client's IP leak on HTTP downloads. (#3595)
 
 ### Deprecated
 

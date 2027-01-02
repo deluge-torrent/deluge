@@ -7,8 +7,11 @@
 # See LICENSE for more details.
 #
 
+import ipaddress
 import logging
 import subprocess
+from collections.abc import Callable
+from urllib.parse import urlparse
 
 from twisted.internet import defer, reactor, ssl
 from twisted.internet.protocol import ClientFactory
@@ -27,6 +30,17 @@ log = logging.getLogger(__name__)
 
 def format_kwargs(kwargs):
     return ', '.join([key + '=' + str(value) for key, value in kwargs.items()])
+
+
+def _is_loopback_url(url):
+    """Check if the url host is the local machine."""
+    host = urlparse(url).hostname
+    if host == 'localhost':
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class DelugeRPCRequest:
@@ -464,6 +478,8 @@ class DaemonStandaloneProxy(DaemonProxy):
         self.connected = True
         self.host = 'localhost'
         self.port = 58846
+        # The daemon runs in-process so it is the same version as the client.
+        self.daemon_version = get_version()
         # Running in standalone mode, it's safe to import auth level
         from deluge.core.authmanager import (
             AUTH_LEVEL_ADMIN,
@@ -555,11 +571,17 @@ class Client:
     """
 
     __event_handlers = {}
+    __callback_handlers = {}
 
     def __init__(self):
         self._daemon_proxy = None
         self.disconnect_callback = None
         self.__started_standalone = False
+        # Shared by all instances and replicated to every daemon proxy, so it
+        # is registered once and never deregistered.
+        self.register_event_handler(
+            'CallbackHandlingEvent', self._handle_callback_event
+        )
 
     def connect(
         self,
@@ -764,6 +786,25 @@ class Client:
 
         return VersionSplit(self.daemon_version) >= VersionSplit(min_version)
 
+    def daemon_download_supported(self, url: str) -> 'defer.Deferred[bool]':
+        """Check if the connected daemon can download a url for the client.
+
+        Downloading on the daemon avoids exposing the client IP address, but the
+        daemon cannot reach services on the client machine.
+
+        Args:
+            url: The url to download.
+
+        Returns:
+            A Deferred which fires True if the daemon should download the url.
+        """
+        if not self.connected() or _is_loopback_url(url):
+            return defer.succeed(False)
+
+        d = self.daemon.authorized_call('core.download_file')
+        d.addErrback(lambda failure: False)
+        return d
+
     def register_event_handler(self, event, handler):
         """
         Registers a handler that will be called when an event is received from the daemon.
@@ -773,7 +814,9 @@ class Client:
         """
         if event not in self.__event_handlers:
             self.__event_handlers[event] = []
-        self.__event_handlers[event].append(handler)
+        # Only add the handler once, e.g. when re-registered on reconnect.
+        if handler not in self.__event_handlers[event]:
+            self.__event_handlers[event].append(handler)
         # We need to replicate this in the daemon proxy
         if self._daemon_proxy:
             self._daemon_proxy.register_event_handler(event, handler)
@@ -790,6 +833,33 @@ class Client:
             self.__event_handlers[event].remove(handler)
         if self._daemon_proxy:
             self._daemon_proxy.deregister_event_handler(event, handler)
+
+    @staticmethod
+    def register_callback_handler(callback_id: str, callback: Callable):
+        """
+        Registers a callback handler for supported methods on the daemon.
+
+        Args:
+            callback_id: a unique identifier for the callback
+            callback: the callback function to call
+        """
+        Client.__callback_handlers[callback_id] = callback
+
+    @staticmethod
+    def deregister_callback_handler(callback_id: str):
+        """
+        Deregisters a callback handler
+
+        Args:
+            callback_id: the identifier to remove
+        """
+        Client.__callback_handlers.pop(callback_id, None)
+
+    @staticmethod
+    def _handle_callback_event(callback_id, args, kwargs):
+        callback = Client.__callback_handlers.get(callback_id)
+        if callback:
+            callback(*args, **kwargs)
 
     def force_call(self, block=False):
         # no-op for now.. we'll see if we need this in the future

@@ -3,15 +3,21 @@
 # the additional special exception to link portions of this program with the OpenSSL library.
 # See LICENSE for more details.
 #
+import functools
 import os.path
+import socket
 
 import pytest
+import pytest_twisted
+import twisted.web.client
 from twisted.internet import reactor
+from twisted.web.client import Agent
 from twisted.web.resource import Resource
 from twisted.web.server import Site
 from twisted.web.static import File
 
 import deluge.component as component
+import deluge.ui.client
 import deluge.ui.tracker_icons
 from deluge.conftest import BaseTestCase
 from deluge.ui.tracker_icons import TrackerIcon, TrackerIcons
@@ -106,3 +112,92 @@ class TestTrackerIcons(BaseTestCase):
         result = await self.icons.fetch('deluge.example.com')
         assert not result
         assert not os.path.isfile(mock_mkstemp[1])
+
+
+# Content that is not valid UTF-8, to check it arrives unchanged.
+ICON_CONTENT = b'\x89PNG\r\n\x1a\n\xff\xfe icon'
+DAEMON_IP = '127.0.0.1'
+CLIENT_IP = '127.0.0.2'
+
+
+class SourceIPResource(Resource):
+    """Records the source IP of each request."""
+
+    def __init__(self):
+        super().__init__()
+        self.hosts = []
+
+    def render(self, request):
+        self.hosts.append(request.getClientAddress().host)
+        request.setHeader(b'Content-Type', b'image/png')
+        return ICON_CONTENT
+
+
+@pytest.mark.usefixtures('daemon', 'client')
+class TestTrackerIconsDaemonDownload:
+    """Check tracker icons are downloaded by the daemon, not the client.
+
+    The client (this process) connects from CLIENT_IP, while the daemon process
+    connects from DAEMON_IP, so the web server sees who made the request.
+    """
+
+    @pytest.fixture(autouse=True)
+    def client_source_ip(self, monkeypatch):
+        sock = socket.socket()
+        try:
+            sock.bind((CLIENT_IP, 0))
+        except OSError:
+            pytest.skip(f'Cannot bind to {CLIENT_IP}')
+        finally:
+            sock.close()
+
+        monkeypatch.setattr(
+            twisted.web.client,
+            'Agent',
+            functools.partial(Agent, bindAddress=(CLIENT_IP, 0)),
+        )
+
+    @pytest_twisted.async_yield_fixture
+    async def webserver(self):
+        resource = SourceIPResource()
+        root = Resource()
+        root.putChild(b'favicon.png', resource)
+        port = reactor.listenTCP(0, Site(root), interface=DAEMON_IP)
+        url = f'http://{DAEMON_IP}:{port.getHost().port}/favicon.png'
+        yield url, resource.hosts
+        await port.stopListening()
+
+    @pytest.fixture
+    def icons(self, component):
+        return TrackerIcons()
+
+    async def test_download_through_daemon(
+        self, webserver, icons, monkeypatch, tmp_path
+    ):
+        url, hosts = webserver
+        # The server is on loopback, which is always downloaded by the client.
+        # raising=False so the test fails on the source IP, not here, when the
+        # daemon download is missing.
+        monkeypatch.setattr(
+            deluge.ui.client, '_is_loopback_url', lambda url: False, raising=False
+        )
+        filename = str(tmp_path / 'icon.png')
+
+        result = await icons.download_page('tracker', filename, url)
+
+        assert result == filename
+        assert hosts == [DAEMON_IP]
+        with open(filename, 'rb') as _file:
+            assert _file.read() == ICON_CONTENT
+
+    async def test_download_on_client_control(self, webserver, icons, tmp_path):
+        """The client binds to CLIENT_IP, so the test can tell the two apart."""
+        url, hosts = webserver
+        filename = str(tmp_path / 'icon.png')
+
+        result = await icons.download_page('tracker', filename, url)
+
+        assert result == filename
+        assert hosts == [CLIENT_IP]
+        with open(filename, 'rb') as _file:
+            assert _file.read() == ICON_CONTENT
