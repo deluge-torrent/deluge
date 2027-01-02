@@ -101,7 +101,7 @@ class Core(CorePluginBase):
         # Enable all looping calls for enabled watchdirs here
         for watchdir_id, watchdir in self.watchdirs.items():
             if watchdir['enabled']:
-                self.enable_watchdir(watchdir_id)
+                self._enable_watchdir(watchdir_id)
 
     def disable(self):
         # disable all running looping calls
@@ -118,9 +118,14 @@ class Core(CorePluginBase):
     @export
     def set_options(self, watchdir_id, options):
         """Update the options for a watch folder."""
-        watchdir_id = str(watchdir_id)
+        watchdir_id = self._require_watchdir_access(watchdir_id)
         options = self._make_unicode(options)
-        check_input(watchdir_id in self.watchdirs, _('Watch folder does not exist.'))
+        if self.rpcserver.get_session_auth_level() != AUTH_LEVEL_ADMIN:
+            check_input(
+                options.get('owner', self.rpcserver.get_session_user())
+                == self.rpcserver.get_session_user(),
+                _('Watch folder does not exist.'),
+            )
         if 'path' in options:
             options['abspath'] = os.path.abspath(options['path'])
             check_input(os.path.isdir(options['abspath']), _('Path does not exist.'))
@@ -133,12 +138,12 @@ class Core(CorePluginBase):
                     raise Exception('autoadd: Invalid options key:%s' % key)
         # disable the watch loop if it was active
         if watchdir_id in self.update_timers:
-            self.disable_watchdir(watchdir_id)
+            self._disable_watchdir(watchdir_id)
 
         self.watchdirs[watchdir_id].update(options)
         # re-enable watch loop if appropriate
         if self.watchdirs[watchdir_id]['enabled']:
-            self.enable_watchdir(watchdir_id)
+            self._enable_watchdir(watchdir_id)
         self.config.save()
         component.get('EventManager').emit(AutoaddOptionsChangedEvent())
 
@@ -207,12 +212,12 @@ class Core(CorePluginBase):
         if not watchdir['enabled']:
             # We shouldn't be updating because this watchdir is not enabled
             log.debug('Watchdir id %s is not enabled. Disabling it.', watchdir_id)
-            self.disable_watchdir(watchdir_id)
+            self._disable_watchdir(watchdir_id)
             return
 
         if not os.path.isdir(watchdir['abspath']):
             log.warning('Invalid AutoAdd folder: %s', watchdir['abspath'])
-            self.disable_watchdir(watchdir_id)
+            self._disable_watchdir(watchdir_id)
             return
 
         # Generate options dict for watchdir
@@ -357,7 +362,7 @@ class Core(CorePluginBase):
 
     def on_update_watchdir_error(self, failure, watchdir_id):
         """Disables any watch folders with un-handled exceptions."""
-        self.disable_watchdir(watchdir_id)
+        self._disable_watchdir(watchdir_id)
         log.error(
             'Disabling "%s", error during update: %s',
             self.watchdirs[watchdir_id]['path'],
@@ -366,6 +371,9 @@ class Core(CorePluginBase):
 
     @export
     def enable_watchdir(self, watchdir_id):
+        self._enable_watchdir(self._require_watchdir_access(watchdir_id))
+
+    def _enable_watchdir(self, watchdir_id):
         w_id = str(watchdir_id)
         # Enable the looping call
         if w_id not in self.update_timers or not self.update_timers[w_id].running:
@@ -381,6 +389,9 @@ class Core(CorePluginBase):
 
     @export
     def disable_watchdir(self, watchdir_id):
+        self._disable_watchdir(self._require_watchdir_access(watchdir_id))
+
+    def _disable_watchdir(self, watchdir_id):
         w_id = str(watchdir_id)
         # Disable the looping call
         if w_id in self.update_timers:
@@ -393,7 +404,7 @@ class Core(CorePluginBase):
             self.config.save()
             component.get('EventManager').emit(AutoaddOptionsChangedEvent())
 
-    @export
+    @export(AUTH_LEVEL_ADMIN)
     def set_config(self, config):
         """Sets the config dictionary."""
         config = self._make_unicode(config)
@@ -402,7 +413,7 @@ class Core(CorePluginBase):
         self.config.save()
         component.get('EventManager').emit(AutoaddOptionsChangedEvent())
 
-    @export
+    @export(AUTH_LEVEL_ADMIN)
     def get_config(self):
         """Returns the config dictionary."""
         return self.config.config
@@ -430,6 +441,20 @@ class Core(CorePluginBase):
         )
         return watchdirs
 
+    def _require_watchdir_access(self, watchdir_id):
+        watchdir_id = str(watchdir_id)
+        check_input(
+            watchdir_id in self.watchdirs,
+            _('Watch folder does not exist.'),
+        )
+        if self.rpcserver.get_session_auth_level() != AUTH_LEVEL_ADMIN:
+            check_input(
+                self.watchdirs[watchdir_id].get('owner', 'localclient')
+                == self.rpcserver.get_session_user(),
+                _('Watch folder does not exist.'),
+            )
+        return watchdir_id
+
     def _make_unicode(self, options):
         opts = {}
         for key in options:
@@ -444,6 +469,8 @@ class Core(CorePluginBase):
         if options is None:
             options = {}
         options = self._make_unicode(options)
+        if self.rpcserver.get_session_auth_level() != AUTH_LEVEL_ADMIN:
+            options['owner'] = self.rpcserver.get_session_user()
         abswatchdir = os.path.abspath(options['path'])
         check_input(os.path.isdir(abswatchdir), _('Path does not exist.'))
         check_input(
@@ -457,7 +484,7 @@ class Core(CorePluginBase):
         watchdir_id = self.config['next_id']
         self.watchdirs[str(watchdir_id)] = options
         if options.get('enabled'):
-            self.enable_watchdir(watchdir_id)
+            self._enable_watchdir(watchdir_id)
         self.config['next_id'] = watchdir_id + 1
         self.config.save()
         component.get('EventManager').emit(AutoaddOptionsChangedEvent())
@@ -466,12 +493,9 @@ class Core(CorePluginBase):
     @export
     def remove(self, watchdir_id):
         """Remove a watch folder."""
-        watchdir_id = str(watchdir_id)
-        check_input(
-            watchdir_id in self.watchdirs, 'Unknown Watchdir: %s' % self.watchdirs
-        )
+        watchdir_id = self._require_watchdir_access(watchdir_id)
         if self.watchdirs[watchdir_id]['enabled']:
-            self.disable_watchdir(watchdir_id)
+            self._disable_watchdir(watchdir_id)
         del self.watchdirs[watchdir_id]
         self.config.save()
         component.get('EventManager').emit(AutoaddOptionsChangedEvent())
