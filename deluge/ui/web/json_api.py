@@ -668,6 +668,7 @@ class WebApi(JSONComponent):
 
         paths = []
         info = {}
+        dir_progresses = {}
         for index, torrent_file in enumerate(files):
             path = torrent_file['path']
             paths.append(path)
@@ -688,14 +689,18 @@ class WebApi(JSONComponent):
                     if dirinfo['priority'] != torrent_file['priority']:
                         dirinfo['priority'] = 9
 
-                progresses = dirinfo.setdefault('progresses', [])
-                progresses.append(torrent_file['size'] * torrent_file['progress'] / 100)
-                if dirinfo['size'] > 0:
-                    dirinfo['progress'] = sum(progresses) / dirinfo['size'] * 100
-                else:
-                    dirinfo['progress'] = 100
+                dir_progresses.setdefault(dirname, []).append(
+                    torrent_file['size'] * torrent_file['progress'] / 100
+                )
                 dirinfo['path'] = dirname
                 dirname = os.path.dirname(dirname)
+
+        for dirname, progresses in dir_progresses.items():
+            dirinfo = info[dirname]
+            if dirinfo['size'] > 0:
+                dirinfo['progress'] = sum(progresses) / dirinfo['size'] * 100
+            else:
+                dirinfo['progress'] = 100
 
         def walk(path, item):
             if item['type'] == 'dir':

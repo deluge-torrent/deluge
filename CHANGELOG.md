@@ -71,6 +71,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix no error being shown for an invalid interface in preferences. (#3540)
 - Fix preferences unsupported by an older daemon. They are now disabled.
 - Fix blank torrent rows when scrolling on high-DPI displays or zoomed browsers. (#4037)
+- Fix Web UI server stalls while the Files tab shows a torrent with many files.
 
 ### Console UI
 
