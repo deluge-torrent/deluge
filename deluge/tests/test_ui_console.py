@@ -14,6 +14,7 @@ from deluge.ui.console.cmdline.commands import config as config_command
 from deluge.ui.console.cmdline.commands.add import Command
 from deluge.ui.console.cmdline.commands.config import json_eval
 from deluge.ui.console.modes.preferences import preferences
+from deluge.ui.console.modes.torrentdetail import TorrentDetail
 from deluge.ui.console.widgets.fields import TextInput
 
 
@@ -45,6 +46,38 @@ class TestUIConsoleField:
         )
         assert t
         assert t.handle_read(33)
+
+
+class TestUIConsoleTorrentDetail:
+    def get_folder(self, sizes, progress, priorities):
+        detail = TorrentDetail.__new__(TorrentDetail)
+        detail.file_list = None
+        detail.cols = 80
+        detail.refresh = mock.Mock()
+        detail.set_state(
+            {
+                'files': [
+                    {'index': i, 'path': f'folder/{i}', 'size': size}
+                    for i, size in enumerate(sizes)
+                ],
+                'file_progress': progress,
+                'file_priorities': priorities,
+            }
+        )
+        _name, _index, _size, _children, _expanded, progress, priority = (
+            detail.file_list[0]
+        )
+        return progress, priority
+
+    def test_folder_progress(self):
+        assert self.get_folder([100, 300], [1.0, 0.0], [4, 4])[0] == '25%'
+
+    def test_folder_progress_empty_files(self):
+        assert self.get_folder([0], [0.0], [4])[0] == '100%'
+
+    def test_folder_priority(self):
+        assert self.get_folder([1, 1], [0.0, 0.0], [4, 4])[1] == 4
+        assert self.get_folder([1, 1], [0.0, 0.0], [4, 0])[1] == -2
 
 
 class TestUIConsoleCommands:
