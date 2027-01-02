@@ -52,6 +52,7 @@ It follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.
 - Fix slow startup time (especially in Console UI) caused by `inspect.stack()` in `overrides()`. (#511)
 - Fix daemon stalls when viewing Peers/Files tabs or moving torrents by fetching slow status keys off the reactor thread. (#537)
 - Fix compatibility with libtorrent builds that exclude deprecated APIs (e.g. libtorrent 2.1.3).
+- Fix daemon stalls under heavy load with many torrents by keeping synchronous libtorrent status and resume-data calls off the reactor thread. (#515)
 
 ### GTK UI
 
