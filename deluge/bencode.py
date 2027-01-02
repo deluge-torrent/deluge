@@ -46,6 +46,8 @@ def decode_string(x, f, depth=0):
     if x[f : f + 1] == b'0' and colon != f + 1:
         raise ValueError
     colon += 1
+    if colon + n > len(x):
+        raise ValueError
     return (x[colon : colon + n], colon + n)
 
 
@@ -87,7 +89,9 @@ decode_func[b'9'] = decode_string
 
 def bdecode(x):
     try:
-        r, __ = decode_func[x[0:1]](x, 0, 0)
+        r, end = decode_func[x[0:1]](x, 0, 0)
+        if end != len(x):
+            raise ValueError
     except (LookupError, TypeError, ValueError):
         raise BTFailure('Not a valid bencoded string')
     else:
