@@ -33,6 +33,7 @@ except ImportError:
     Image = None
 
 log = logging.getLogger(__name__)
+MAX_TRACKER_RESPONSE_SIZE = 2 * 1024 * 1024
 
 
 class TrackerIcon:
@@ -261,7 +262,13 @@ class TrackerIcons(Component):
             url = self.host_to_url(host)
 
         log.debug(f'Downloading {host} {url} to {filename}')
-        return download_file(url, filename, force_filename=True)
+        return download_file(
+            url,
+            filename,
+            force_filename=True,
+            allow_compression=False,
+            max_size=MAX_TRACKER_RESPONSE_SIZE,
+        )
 
     def on_download_page_complete(self, page):
         """
@@ -362,6 +369,8 @@ class TrackerIcons(Component):
             url,
             os.path.join(self.dir, host_to_icon_name(host, mimetype)),
             force_filename=True,
+            allow_compression=False,
+            max_size=MAX_TRACKER_RESPONSE_SIZE,
         )
         d.addCallback(self.check_icon_is_valid)
         if icons:
