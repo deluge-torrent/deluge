@@ -54,17 +54,36 @@ Deluge.TextFilterPanel = Ext.extend(Ext.Panel, {
                 this.field = this.items.get(0);
 
                 var DEBOUNCE_MS = 350;
-                var debounceTimer = null;
                 var fireChange = function () {
+                    this.debounceTimer = null;
                     this.fireEvent('selectionchange', this);
                 }.createDelegate(this);
 
                 // 'input' rather than 'keyup' so that pasting with the mouse
                 // or clearing via the context menu also updates the list.
-                this.field.mon(this.field.el, 'input', function () {
-                    clearTimeout(debounceTimer);
-                    debounceTimer = setTimeout(fireChange, DEBOUNCE_MS);
-                });
+                this.field.mon(
+                    this.field.el,
+                    'input',
+                    function () {
+                        clearTimeout(this.debounceTimer);
+                        this.debounceTimer = setTimeout(
+                            fireChange,
+                            DEBOUNCE_MS
+                        );
+                    },
+                    this
+                );
+            },
+            this
+        );
+
+        // Don't fire selectionchange on a destroyed panel, e.g. on disconnect
+        // within DEBOUNCE_MS of typing.
+        this.on(
+            'beforedestroy',
+            function () {
+                clearTimeout(this.debounceTimer);
+                this.debounceTimer = null;
             },
             this
         );

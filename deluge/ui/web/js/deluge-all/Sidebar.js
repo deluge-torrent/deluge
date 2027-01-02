@@ -11,6 +11,8 @@
 // These are just so gen_gettext.py will pick up the strings
 // _('State')
 // _('Tracker Host')
+// _('Name')
+// _('Keyword')
 
 /**
  * @class Deluge.Sidebar
