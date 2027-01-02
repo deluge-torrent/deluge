@@ -30,7 +30,7 @@ only exception is a dependency version that is incompatible with Deluge.
 
 - [setuptools] _>= 77_
 - [setuptools-scm] _>= 7.1_ - Version from git tags.
-- [intltool] - Optional: Desktop file translation for \*nix.
+- [gettext] _>= 0.19.8 - Optional: Desktop file translation for \*nix.
 - [closure-compiler] - Minify javascript (alternative is [rjsmin])
 
 ## Common

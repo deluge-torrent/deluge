@@ -13,6 +13,7 @@ __pycache__/
 *.tar.*
 .tox/
 deluge/i18n/*/
+deluge/i18n/LINGUAS
 deluge/ui/web/js/*.js
 deluge/ui/web/js/extjs/ext-extensions*.js
 *.desktop

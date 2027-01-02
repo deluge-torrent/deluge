@@ -10,10 +10,12 @@
 
 import glob
 import os
+import subprocess
 import platform
 import subprocess
 import sys
 from shutil import rmtree, which
+from pathlib import Path
 
 from setuptools import Command, find_packages, setup
 from setuptools.command.build import build as _build
@@ -39,6 +41,7 @@ def osx_check():
 
 desktop_data = 'deluge/ui/data/share/applications/deluge.desktop'
 metainfo_data = 'deluge/ui/data/share/metainfo/deluge.metainfo.xml'
+linguas_file = 'deluge/i18n/LINGUAS'
 
 # Variables for setuptools.setup
 _package_data = {}
@@ -172,29 +175,14 @@ class BuildTranslations(Command):
         else:
             basedir = os.path.join(self.build_lib, 'deluge', 'i18n')
 
-        intltool_merge = 'intltool-merge'
-        if not windows_check() and which(intltool_merge):
-            for data_file in (desktop_data, metainfo_data):
-                # creates the translated file from .in file.
-                in_file = data_file + '.in'
-                cmd = [intltool_merge, '--utf8', '--quiet']
-                if 'xml' in data_file:
-                    cmd.append('--xml-style')
-                elif 'desktop' in data_file:
-                    cmd.append('--desktop-style')
-                cmd.extend([po_dir, in_file, data_file])
-
-                print('Creating file: %s' % data_file)
-                env = os.environ.copy()
-                env['LC_ALL'] = 'C'
-                subprocess.run(cmd, env=env, check=True)
-
+        linguas = []
         print('Compiling po files from %s...' % po_dir)
         upto_date = False
         for path, names, filenames in os.walk(po_dir):
             for f in filenames:
                 if f.endswith('.po'):
                     lang = f[: len(f) - 3]
+                    linguas.append(lang)
                     src = os.path.join(path, f)
                     dest_path = os.path.join(basedir, lang, 'LC_MESSAGES')
                     dest = os.path.join(dest_path, 'deluge.mo')
@@ -213,6 +201,26 @@ class BuildTranslations(Command):
                             msgfmt.make(src, dest)
                         else:
                             upto_date = True
+        sys.stdout.write('\n')
+
+        if not windows_check() and which('msgfmt'):
+            Path(po_dir, "LINGUAS").write_text('\n'.join(linguas))
+            for data_file in (desktop_data, metainfo_data):
+                # creates the translated file from .in file.
+                in_file = data_file + '.in'
+                msgfmt_cmd = [
+                    'msgfmt',
+                    '-d', po_dir,
+                    '--template', in_file,
+                    '-o', data_file
+                ]
+                if 'xml' in data_file:
+                    msgfmt_cmd.append('--xml')
+                elif 'desktop' in data_file:
+                    msgfmt_cmd.append('--desktop')
+
+                print('Creating file: %s' % data_file)
+                subprocess.run(msgfmt_cmd)
 
         if upto_date:
             sys.stdout.write(' po files already up to date.  ')
@@ -233,7 +241,7 @@ class CleanTranslations(Command):
         self.set_undefined_options('clean', ('all', 'all'))
 
     def run(self):
-        for path in (desktop_data, metainfo_data):
+        for path in (desktop_data, metainfo_data, linguas_file):
             if os.path.isfile(path):
                 print('Deleting %s' % path)
                 os.remove(path)
