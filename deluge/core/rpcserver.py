@@ -26,6 +26,7 @@ from deluge.core.authmanager import (
     AUTH_LEVEL_ADMIN,
     AUTH_LEVEL_DEFAULT,
     AUTH_LEVEL_NONE,
+    AUTH_LEVEL_READONLY,
 )
 from deluge.crypto_utils import check_ssl_keys, get_context_factory
 from deluge.error import (
@@ -309,6 +310,12 @@ class DelugeRPCProtocol(DelugeTransferProtocol):
             # interested in receiving.
             # We are expecting a sequence from the client.
             try:
+                auth_level = self.factory.authorized_sessions[
+                    self.transport.sessionno
+                ].auth_level
+                if auth_level == AUTH_LEVEL_NONE:
+                    # Connected, but not logged in
+                    raise NotAuthorizedError(auth_level, AUTH_LEVEL_READONLY)
                 if self.transport.sessionno not in self.factory.interested_events:
                     self.factory.interested_events[self.transport.sessionno] = []
                 self.factory.interested_events[self.transport.sessionno].extend(args[0])
@@ -560,10 +567,19 @@ class RPCServer(component.Component):
         for session_id, interest in self.factory.interested_events.copy().items():
             if event.name in interest:
                 log.debug('Emit Event: %s %s', event.name, event.args)
-                # This session is interested so send a RPC_EVENT
-                self.factory.session_protocols[session_id].sendData(
-                    (RPC_EVENT, event.name, event.args)
-                )
+                # This session is interested so send a RPC_EVENT. A failure must not
+                # stop the event from reaching the other sessions and handlers.
+                try:
+                    self.factory.session_protocols[session_id].sendData(
+                        (RPC_EVENT, event.name, event.args)
+                    )
+                except Exception as ex:
+                    log.warning(
+                        'Unable to send event %s to session %s: %s',
+                        event.name,
+                        session_id,
+                        ex,
+                    )
 
     def emit_event_for_session_id(self, session_id, event):
         """

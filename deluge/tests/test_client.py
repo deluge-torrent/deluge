@@ -3,6 +3,8 @@
 # the additional special exception to link portions of this program with the OpenSSL library.
 # See LICENSE for more details.
 #
+from unittest.mock import patch
+
 import pytest
 import pytest_twisted
 from twisted.internet import defer, reactor, task
@@ -11,6 +13,7 @@ from deluge import error
 from deluge.common import AUTH_LEVEL_NORMAL, get_localhost_auth, get_version
 from deluge.core.authmanager import AUTH_LEVEL_ADMIN
 from deluge.ui.client import Client, DaemonSSLProxy, client
+from deluge.ui.hostlist import HostList
 
 
 class NoVersionSendingDaemonSSLProxy(DaemonSSLProxy):
@@ -74,6 +77,11 @@ class NoVersionSendingClient(Client):
 
 @pytest.mark.usefixtures('daemon', 'client')
 class TestClient:
+    @pytest.fixture
+    def no_event_handlers(self, monkeypatch):
+        """Client keeps its event handlers on the class, so they outlive a test."""
+        monkeypatch.setattr(Client, '_Client__event_handlers', {})
+
     def test_connect_no_credentials(self):
         d = client.connect('localhost', self.listen_port, username='', password='')
 
@@ -170,6 +178,46 @@ class TestClient:
 
         d.addCallbacks(self.fail, on_failure)
         return d
+
+    async def test_host_status_without_login(self, no_event_handlers, mock_callback):
+        """The connection managers check a host without logging in to it."""
+        client.register_event_handler('SessionPausedEvent', mock_callback)
+        hostlist = HostList()
+        host_id = hostlist.add_host('localhost', self.listen_port, 'nobody', 'wrong')
+
+        status = await hostlist.get_host_status(host_id)
+        assert status == (host_id, 'Online', get_version())
+
+    async def test_event_interest_without_login(self, no_event_handlers, mock_callback):
+        """A client that has not logged in must not affect events for the others."""
+        other = Client()
+        await other.connect('localhost', self.listen_port, skip_authentication=True)
+        with pytest.raises(error.NotAuthorizedError):
+            await other.daemon.set_event_interest(['SessionPausedEvent'])
+
+        client.register_event_handler('SessionPausedEvent', mock_callback)
+        try:
+            await client.core.pause_session()
+            await mock_callback.deferred
+        finally:
+            await other.disconnect()
+
+    async def test_event_handler_registered_before_login(
+        self, no_event_handlers, mock_callback
+    ):
+        other = Client()
+        await other.connect('localhost', self.listen_port, skip_authentication=True)
+        proxy = other._daemon_proxy
+        with patch.object(proxy, 'call') as call:
+            other.register_event_handler('SessionPausedEvent', mock_callback)
+            call.assert_not_called()
+
+        await proxy.authenticate(*get_localhost_auth())
+        try:
+            await other.core.pause_session()
+            await mock_callback.deferred
+        finally:
+            await other.disconnect()
 
     @pytest_twisted.inlineCallbacks
     def test_daemon_version(self):

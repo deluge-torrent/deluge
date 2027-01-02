@@ -363,7 +363,8 @@ class DaemonSSLProxy(DaemonProxy):
             # This is a new event to handle, so we need to tell the daemon
             # that we're interested in receiving this type of event
             self.__factory.event_handlers[event] = []
-            if self.connected:
+            # Before login the daemon refuses it, and __on_login sends all of them.
+            if self.connected and self.authentication_level:
                 self.call('daemon.set_event_interest', [event])
 
         # Only add the handler if it's not already registered
