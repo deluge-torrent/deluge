@@ -18,6 +18,11 @@ datas += copy_metadata('service-identity', recursive=True)
 # Add Deluge Hidden Imports
 hiddenimports += collect_submodules('deluge')
 
+# attrs 26.2 imports its submodules on first use, which PyInstaller cannot detect.
+# Twisted needs them to start.
+hiddenimports += collect_submodules('attr')
+hiddenimports += collect_submodules('attrs')
+
 # Add stdlib as Hidden Imports.
 # This is filtered list that excludes some common examples or stuff not useful in
 # plugins (such as tty, mailbox, turtledemo etc.).
